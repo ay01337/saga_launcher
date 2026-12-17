@@ -22,24 +22,6 @@ Create separate instances, fill each one with mods from the official ModDB, and 
 
 I did fully design the GUI myself and was originally planning to even implement it by hand (before LLMs, I only ever had my hands on shitty Electron stuff lol, so designing them was never hard) so I could practice and try out egui myself. But Im gonna be honest.. I have so much stuff to do, other projects, irl stuff etc and not enough free time to do this all by hand, so I just made the mockup and stuff in Figma and then let an LLM build it.
 
-### Contents
-
-- [Why “Saga”?](#why-saga)
-- [Features](#features)
-- [Screenshots](#screenshots)
-- [Getting started](#getting-started)
-- [Usage](#usage)
-- [How it works with Vintage Story](#how-it-works-with-vintage-story)
-- [Design](#design)
-- [Tech stack](#tech-stack)
-- [Project structure](#project-structure)
-- [Development](#development)
-- [Known limitations](#known-limitations)
-- [Contributing](#contributing)
-- [License](#license)
-
----
-
 ## Why “Saga”?
 
 I always struggle really hard to find fitting names for projects. This time it was so bad that I even started thinking about German names, lol.
@@ -66,23 +48,6 @@ Its easy to pronounce even for English speakers, so I was sold on the idea and j
 | Quick launch | Start from the sidebar via swipe, slide, or click. |
 | Lightweight | ~9 MB native exe, no Electron/web views, idle CPU is zero. |
 | Polish | Earthy dark theme, custom accents, compact mode, scaling, tray minimize. |
-
-### Screenshots
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/browse.png" alt="Browsing mods on the ModDB" width="420"><br><sub>Browse the ModDB</sub></td>
-    <td align="center"><img src="docs/screenshots/categories.png" alt="Searchable category filter" width="420"><br><sub>Filter by several categories at once</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/dependencies.png" alt="Dependency download prompt" width="420"><br><sub>Dependencies are installed for you</sub></td>
-    <td align="center"><img src="docs/screenshots/quick-launch.png" alt="Quick launch from the sidebar" width="420"><br><sub>Quick launch: swipe the play knob across the row</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/instance-settings.png" alt="Instance settings with name, colour and picture" width="420"><br><sub>Instance settings</sub></td>
-    <td align="center"><img src="docs/screenshots/settings.png" alt="Launcher settings" width="420"><br><sub>Launcher settings</sub></td>
-  </tr>
-</table>
 
 ### Getting started
 
