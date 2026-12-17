@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F2A04A"/>
+      <stop offset="0.84" stop-color="#C45C26"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="640" rx="24" fill="#1A1715"/>
+  <rect x="24" y="24" width="1232" height="592" rx="16" fill="none" stroke="#3A332E" stroke-width="2" stroke-dasharray="10 8"/>
+  <rect x="592" y="196" width="96" height="96" rx="20" fill="url(#g)"/>
+  <rect x="594" y="198" width="92" height="92" rx="18" fill="none" stroke="#FFFFFF" stroke-opacity="0.15" stroke-width="2"/>
+  <path d="M630 222 L662 244 L630 266 Z" fill="#1A1715" stroke="#1A1715" stroke-width="6" stroke-linejoin="round"/>
+  <text x="640" y="350" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="34" font-weight="700" fill="#ECE8E5">Design preview coming soon</text>
+  <text x="640" y="392" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="20" fill="#7C726D">Placeholder: replace docs/design-preview.svg with an export of the Figma file</text>
+</svg>

@@ -1,0 +1,43 @@
+[package]
+name = "saga-launcher"
+version = "0.1.0"
+edition = "2024"
+description = "Saga Launcher - an instance-based mod launcher for Vintage Story"
+repository = "https://github.com/ay01337/saga_launcher"
+readme = "README.md"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence", "wayland", "x11"] }
+egui = "0.38"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+json5 = "1"
+ureq = { version = "3", default-features = false, features = ["native-tls", "gzip", "json"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+crossbeam-channel = "0.5"
+dirs = "7"
+open = "5"
+md5 = "0.8"
+rfd = "0.18"
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+tray-icon = "0.28"
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"] }
+
+[build-dependencies]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["snapshot", "wgpu", "eframe"] }
