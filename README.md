@@ -30,27 +30,6 @@ I always struggle really hard to find fitting names for projects. This time it w
 
 Its easy to pronounce even for English speakers, so I was sold on the idea and just went with it.
 
-### Features
-
-| | |
-| --- | --- |
-| Instances | Isolated mods, worlds, configs, and launch args. |
-| Home | Recent instances and trending mods over your latest screenshot. |
-| Mod browser | Instant local search, filters, sorting, and version checks. |
-| One-click installs | Pick versions, changelogs, and galleries. |
-| Auto-dependencies | Finds and installs needed libraries (asks first by default). |
-| Clean removal | Offers to remove unused libraries. |
-| Updates | Per-instance updates with one-click update all. |
-| Problem detection | Flags dependency issues with one-click fixes. |
-| Drag & drop | Drop `.zip`, `.dll`, or `.cs` mods onto the window. |
-| Game versions | Auto-downloads versions on launch or reuses existing ones. |
-| Shared login | Log in once or import from main install. |
-| Quick launch | Start from the sidebar via swipe, slide, or click. |
-| Lightweight | ~9 MB native exe, no Electron/web views, idle CPU is zero. |
-| Polish | Earthy dark theme, custom accents, compact mode, scaling, tray minimize. |
-
-### Getting started
-
 ### Requirements
 
 - **Windows 10 or 11** (64-bit)
@@ -156,12 +135,10 @@ both sides centred, right side placed first so nothing overlaps). Dialog buttons
   use low. This is cuz my original request was "lowest memory usage possible" xd.
 - **No prebuilt releases** yet.
 
-### Contributing
+### Contributing & License
 
 Issues and pull requests are welcome. Before opening a PR, please run `cargo test`. For UI
 changes, also run the off-screen renders above and look at the pages you touched.
-
-### License
 
 No license has been chosen yet. Until one is added, all rights are reserved by the author.
 
