@@ -24,19 +24,36 @@ pub fn agent() -> &'static Agent {
     })
 }
 
+/// Starts a GET request, writing the outcome to debug.log.
+fn get(url: &str) -> Result<ureq::http::Response<ureq::Body>, String> {
+    match agent().get(url).call() {
+        Ok(r) => {
+            crate::log::debug(format!("GET {url} -> {}", r.status()));
+            Ok(r)
+        }
+        Err(e) => {
+            crate::log::debug(format!("GET {url} failed: {e}"));
+            Err(format!("Request failed: {e}"))
+        }
+    }
+}
+
 pub fn get_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
-    let mut resp = agent().get(url).call().map_err(|e| format!("Request failed: {e}"))?;
+    let mut resp = get(url)?;
     let text = resp
         .body_mut()
         .with_config()
         .limit(128 * 1024 * 1024)
         .read_to_string()
         .map_err(|e| format!("Reading response failed: {e}"))?;
-    serde_json::from_str(&text).map_err(|e| format!("Unexpected response from {url}: {e}"))
+    serde_json::from_str(&text).map_err(|e| {
+        crate::log::debug(format!("Bad JSON from {url}: {e}"));
+        format!("Unexpected response from {url}: {e}")
+    })
 }
 
 pub fn get_bytes(url: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let mut resp = agent().get(url).call().map_err(|e| format!("Request failed: {e}"))?;
+    let mut resp = get(url)?;
     resp.body_mut()
         .with_config()
         .limit(limit)
@@ -55,7 +72,7 @@ pub fn download_file(
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let mut resp = agent().get(url).call().map_err(|e| format!("Request failed: {e}"))?;
+    let mut resp = get(url)?;
     let total = resp
         .headers()
         .get("content-length")

@@ -2,12 +2,15 @@
 //! title bar, edge resizing, and hiding to the system tray.
 
 use crate::theme::{self, *};
+use egui::emath::GuiRounding as _;
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, ViewportCommand, pos2, vec2};
 
 #[derive(PartialEq)]
 pub enum TitleAction {
     None,
     Close,
+    /// The "Update available" button was clicked.
+    Update,
 }
 
 /// Height of the custom title bar.
@@ -21,7 +24,8 @@ pub const SIDEBAR_W: f32 = 221.0;
 const GLYPH: Color32 = Color32::from_rgb(0xa2, 0x93, 0x78);
 
 /// Draws the title bar: drag to move, double-click to maximize, and the window controls.
-pub fn title_bar(ui: &mut Ui) -> TitleAction {
+/// `update` is the label of an "Update available" button shown in the middle.
+pub fn title_bar(ui: &mut Ui, update: Option<&str>) -> TitleAction {
     let ctx = ui.ctx().clone();
     let rect = ui.max_rect();
     let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -52,6 +56,26 @@ pub fn title_bar(ui: &mut Ui) -> TitleAction {
     // Window controls: three small raised plates.
     let (bw, bh, gap) = (dense(28.0, 26.0), dense(22.0, 20.0), 4.0);
     let mut action = TitleAction::None;
+
+    // A newer release: a green plate centred over the content area.
+    if let Some(label) = update {
+        let font = semibold(12.5);
+        let g = ui.painter().layout_no_wrap(label.to_string(), font, TEXT);
+        let w = g.size().x + 42.0;
+        let mid = (rect.left() + SIDEBAR_W + rect.right()) / 2.0;
+        let r = Rect::from_center_size(pos2(mid, cy), vec2(w.round(), bh)).round_to_pixels(ctx.pixels_per_point());
+        let resp = ui.interact(r, egui::Id::unique("launcher-update"), Sense::click());
+        let t = ctx.animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.1);
+        let (top, bot) = theme::accent_fill();
+        let lit = Color32::from_rgb(0xff, 0xf0, 0xc8);
+        let p = ui.painter();
+        crate::widgets::raised(p, r, mix(top, lit, 0.1 * t), mix(bot, lit, 0.1 * t), 0.0, 1.0);
+        p.text(pos2(r.left() + 13.0, cy), Align2::CENTER_CENTER, icon::DOWNLOAD, icons(11.0), TEXT);
+        crate::widgets::pressed_galley(p, pos2(r.left() + 26.0, cy - g.size().y / 2.0), g, TEXT);
+        if resp.on_hover_text_at_pointer("Open the download page").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            action = TitleAction::Update;
+        }
+    }
     for i in 0..3 {
         let x = rect.right() - 6.0 - bw - (2 - i) as f32 * (bw + gap);
         let seg = Rect::from_min_size(pos2(x, cy - bh / 2.0), vec2(bw, bh));

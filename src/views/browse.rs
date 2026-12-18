@@ -172,6 +172,7 @@ impl App {
                     sort: self.cfg.browse_sort,
                     side: self.cfg.browse_side,
                     tags: self.browse_tags.clone(),
+                    author: self.browse_author.clone(),
                     only,
                     include_other: false,
                 };
@@ -182,6 +183,13 @@ impl App {
 
                 ui.horizontal(|ui| {
                     let n = self.browse_results.len();
+                    if let Some(author) = self.browse_author.clone() {
+                        if chip(ui, &format!("Mods by {author}  \u{2715}"), true).on_hover_text("Show mods by everyone").clicked() {
+                            self.browse_author = None;
+                            self.browse_scroll_reset = true;
+                        }
+                        ui.add_space(6.0);
+                    }
                     ui.label(faint(format!("{} result{}", util::fmt_count(n as i64), if n == 1 { "" } else { "s" })));
                     if compat_pending {
                         ui.spinner();
@@ -356,9 +364,19 @@ impl App {
         let name_w = name.size().x;
         let ny = rect.top() + dense(13.0, 8.0);
         let by = layout_trunc(ui, &format!("by {}", m.author), regular(by_px), TEXT_FAINT, (tw - name_w - 10.0).max(10.0), 1);
+        let by_pos = pos2(x + name_w + 10.0, ny + 1.011 * (title_px - by_px));
+        let by_rect = Rect::from_min_size(by_pos, by.size());
+        // The author's name is a link inside the (clickable) card.
+        let on_author = resp.hovered() && ui.rect_contains_pointer(by_rect);
+        let by_col = if on_author { TEXT } else { TEXT_FAINT };
         let p = ui.painter();
-        shadow_galley(p, pos2(x + name_w + 10.0, ny + 1.011 * (title_px - by_px)), by, TEXT_FAINT);
+        shadow_galley(p, by_pos, by, by_col);
+        if on_author {
+            let y = by_rect.bottom() - 2.0;
+            p.line_segment([pos2(by_rect.left() + 18.0, y), pos2(by_rect.right(), y)], Stroke::new(1.0, by_col));
+        }
         shadow_galley(p, pos2(x, ny), name, TEXT);
+        let author_clicked = resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| by_rect.contains(p));
         // Summary: two lines with room between them (one in compact mode).
         let rows = if compact() { 1 } else { 2 };
         let mut job = egui::text::LayoutJob::single_section(
@@ -402,12 +420,18 @@ impl App {
             InstallState::NoTarget => false,
             InstallState::Available => Btn::primary("Install").icon(icon::DOWNLOAD).height(btn_h).min_width(btn_w).show(&mut child).clicked(),
         };
-        if btn_clicked {
+        if author_clicked {
+            self.actions.push(Action::ShowAuthor(m.author.clone()));
+        } else if btn_clicked {
             if let Some(t) = &self.cfg.browse_target {
                 self.actions.push(Action::InstallMod { instance: t.clone(), mod_key: m.modid.to_string(), release: None });
             }
-        } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            self.actions.push(Action::Navigate(View::Mod(m.modid.to_string())));
+        } else {
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let resp = if on_author { resp.on_hover_text(format!("All mods by {}", m.author)) } else { resp };
+            if resp.clicked() {
+                self.actions.push(Action::Navigate(View::Mod(m.modid.to_string())));
+            }
         }
     }
 
@@ -475,7 +499,17 @@ impl App {
             ui.vertical(|ui| {
                 ui.set_max_width((ui.available_width() - 260.0).max(240.0));
                 ui.label(egui::RichText::new(&d.name).font(bold(28.0)).color(TEXT));
-                ui.label(dim(format!("by {}", d.author)));
+                let by = ui.add(
+                    egui::Label::new(egui::RichText::new(format!("by {}", d.author)).color(TEXT_DIM).font(regular(14.0)))
+                        .sense(Sense::click()),
+                );
+                if by.hovered() {
+                    let r = by.rect;
+                    ui.painter().line_segment([pos2(r.left() + 18.0, r.bottom() - 1.0), pos2(r.right(), r.bottom() - 1.0)], Stroke::new(1.0, TEXT_DIM));
+                }
+                if by.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("All mods by {}", d.author)).clicked() {
+                    self.actions.push(Action::ShowAuthor(d.author.clone()));
+                }
                 if let Some(s) = summary {
                     if !s.summary.is_empty() {
                         ui.add(egui::Label::new(egui::RichText::new(&s.summary).color(TEXT_DIM).font(regular(14.0))).wrap());

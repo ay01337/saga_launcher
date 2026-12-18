@@ -215,6 +215,11 @@ impl App {
                         save = true;
                     }
                 });
+                row(ui, "Check for updates", "Look for a new Saga Launcher version on GitHub when the launcher starts.", |ui| {
+                    if toggle(ui, &mut self.cfg.check_updates).changed() {
+                        save = true;
+                    }
+                });
             });
             ui.add_space(12.0);
 
@@ -254,7 +259,7 @@ impl App {
                 row(ui, "Vintage Story login", &help, |ui| {
                     if self.account.is_some() {
                         if Btn::new("Forget login").icon(icon::SIGNOUT).show(ui).clicked() {
-                            launch::clear_account();
+                            launch::forget_login(&self.instances);
                             self.account = None;
                         }
                     }
@@ -282,6 +287,12 @@ impl App {
                     Some(c) => format!("{} mods, updated {}", c.mods.len(), util::fmt_ago(c.fetched_at)),
                     None => "Not loaded".into(),
                 };
+                row(ui, "Logs", "launcher.log in plain words, debug.log with technical detail for bug reports.", |ui| {
+                    if Btn::new("Open").icon(icon::FOLDER).show(ui).clicked() {
+                        let _ = std::fs::create_dir_all(crate::log::dir());
+                        self.actions.push(Action::OpenPath(crate::log::dir()));
+                    }
+                });
                 row(ui, "ModDB catalog", &cat, |ui| {
                     let busy = self.catalog_loading;
                     if Btn::new(if busy { "Refreshing…" } else { "Refresh" }).icon(icon::REFRESH).enabled(!busy).show(ui).clicked() {

@@ -443,23 +443,10 @@ pub fn brand(ctx: &egui::Context) -> Brand {
     b
 }
 
-/// The "S" icon with its corners rounded (12 px on the 70 px design), the one exception to
-/// the square corners everywhere else: it is the app's icon on the taskbar and title bar.
+/// The "S" icon (rounded corners and edge highlight are part of the image, rendered from
+/// docs/saga-icon.svg), the one exception to the square corners everywhere else.
 fn rounded_icon() -> image::RgbaImage {
-    let mut img = image::load_from_memory(ICON_PNG).expect("embedded icon").to_rgba8();
-    let (w, h) = (img.width() as f32, img.height() as f32);
-    let r = 12.0 / 70.0 * w.min(h);
-    for (x, y, px) in img.enumerate_pixels_mut() {
-        // Distance outside the rounded rectangle, sampled at the pixel center: 1 px of
-        // anti-aliasing along the curve.
-        let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
-        let qx = (cx - w / 2.0).abs() - (w / 2.0 - r);
-        let qy = (cy - h / 2.0).abs() - (h / 2.0 - r);
-        let d = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() - r;
-        let cover = (0.5 - d).clamp(0.0, 1.0);
-        px.0[3] = (px.0[3] as f32 * cover).round() as u8;
-    }
-    img
+    image::load_from_memory(ICON_PNG).expect("embedded icon").to_rgba8()
 }
 
 /// The window and tray icon: the "S" logo with rounded corners.

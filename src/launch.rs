@@ -68,6 +68,19 @@ fn apply_auth(doc: &mut Value, auth: &Map<String, Value>) {
     }
 }
 
+/// Removes every login field from a clientsettings document.
+fn strip_auth(doc: &mut Value) {
+    let Some(obj) = doc.as_object_mut() else { return };
+    obj.retain(|k, _| !is_auth_key(k));
+    for (k, v) in obj.iter_mut() {
+        if k.to_lowercase().ends_with("settings") {
+            if let Some(inner) = v.as_object_mut() {
+                inner.retain(|ik, _| !is_auth_key(ik));
+            }
+        }
+    }
+}
+
 fn has_session(auth: &Map<String, Value>) -> bool {
     auth.iter().any(|(k, v)| {
         k.to_lowercase().ends_with("sessionkey") && v.as_str().is_some_and(|s| !s.is_empty())
@@ -103,8 +116,58 @@ pub fn account_name() -> Option<String> {
         .or(Some("Signed in".into()))
 }
 
-pub fn clear_account() {
+/// Signs out everywhere: removes the shared login and the login stored in every instance
+/// that shares it, so the next startup check doesn't bring it back.
+pub fn forget_login(instances: &[Instance]) {
     let _ = std::fs::remove_file(paths::account_file());
+    for inst in instances.iter().filter(|i| i.share_login) {
+        let path = inst.data_dir().join("clientsettings.json");
+        if let Some(mut doc) = read_json(&path) {
+            let before = doc.clone();
+            strip_auth(&mut doc);
+            if doc != before {
+                let _ = write_json(&path, &doc);
+            }
+        }
+    }
+}
+
+fn mtime(p: &Path) -> i64 {
+    crate::instance::file_times(p).1
+}
+
+/// Of the shared login (`current`, with its file time) and the logins found in instances,
+/// the one to keep: the newest login with a session, if it differs from the current one.
+fn pick_login(current: (&Map<String, Value>, i64), found: Vec<(Map<String, Value>, i64)>) -> Option<Map<String, Value>> {
+    let (cur, cur_t) = current;
+    let best = found.into_iter().filter(|(a, _)| has_session(a)).max_by_key(|(_, t)| *t)?;
+    if best.0 == *cur {
+        return None;
+    }
+    (!has_session(cur) || best.1 > cur_t).then_some(best.0)
+}
+
+/// Makes sure no login is lost or stale: looks at the login inside every instance that
+/// shares it and keeps the newest one as the shared login. Run on startup and when an
+/// instance is created or deleted (logins made in a game started outside the launcher,
+/// or while it wasn't running, are only stored inside that instance). Returns whether
+/// the shared login changed.
+pub fn sync_login(instances: &[Instance]) -> bool {
+    let account = paths::account_file();
+    let cur = load_account();
+    let cur_t = if account.exists() { mtime(&account) } else { 0 };
+    let found = instances
+        .iter()
+        .filter(|i| i.share_login)
+        .filter_map(|i| {
+            let p = i.data_dir().join("clientsettings.json");
+            read_json(&p).map(|d| (extract_auth(&d), mtime(&p)))
+        })
+        .collect();
+    match pick_login((&cur, cur_t), found) {
+        Some(auth) => write_json(&account, &Value::Object(auth)).is_ok(),
+        None => false,
+    }
 }
 
 /// Imports the login from a normal Vintage Story install (`%APPDATA%\VintagestoryData`).
@@ -182,18 +245,24 @@ pub fn prepare_settings(inst: &Instance) -> Result<(), String> {
     std::fs::create_dir_all(inst.mods_dir()).map_err(|e| e.to_string())?;
     let path = data.join("clientsettings.json");
     let existing = read_json(&path);
+    let acc = if inst.share_login { load_account() } else { Map::new() };
+    let shared = has_session(&acc);
     let mut doc = match existing.clone() {
         Some(d) => d,
         None => match template_settings(&path) {
-            Some(t) => t,
-            None => return Ok(()), // First run with no template: the game creates its own.
+            Some(mut t) => {
+                // A template copied from elsewhere must not bring that place's login along.
+                strip_auth(&mut t);
+                t
+            }
+            // Nothing to copy settings from: start from an empty file holding just the
+            // login (the game fills in the rest), or let the game create its own.
+            None if shared => Value::Object(Map::new()),
+            None => return Ok(()),
         },
     };
-    if inst.share_login {
-        let acc = load_account();
-        if has_session(&acc) {
-            apply_auth(&mut doc, &acc);
-        }
+    if shared {
+        apply_auth(&mut doc, &acc);
     }
     fix_mod_paths(&mut doc, &inst.mods_dir());
     if existing.as_ref() != Some(&doc) {
@@ -228,7 +297,11 @@ pub fn spawn(inst: &Instance, exe: &Path) -> Result<Child, String> {
     if let Some(dir) = exe.parent() {
         cmd.current_dir(dir);
     }
-    cmd.spawn().map_err(|e| format!("Could not start the game: {e}"))
+    crate::log::debug(format!("Running {:?}", cmd));
+    cmd.spawn().map_err(|e| {
+        crate::log::debug(format!("Spawning the game failed: {e:?}"));
+        format!("Could not start the game: {e}")
+    })
 }
 
 #[cfg(test)]
@@ -245,6 +318,37 @@ mod tests {
         apply_auth(&mut dst, &auth);
         assert_eq!(dst["stringSettings"]["sessionkey"], "abc");
         assert_eq!(dst["stringSettings"]["language"], "de");
+    }
+
+    #[test]
+    fn newest_login_wins() {
+        let login = |key: &str| {
+            let mut m = Map::new();
+            m.insert("/stringSettings/sessionkey".into(), Value::String(key.into()));
+            m
+        };
+        let none = Map::new();
+        // No shared login yet: any instance login is taken, the newest first.
+        assert_eq!(pick_login((&none, 0), vec![(login("a"), 5), (login("b"), 9)]), Some(login("b")));
+        // A newer login inside an instance replaces an older shared one...
+        assert_eq!(pick_login((&login("old"), 3), vec![(login("new"), 9)]), Some(login("new")));
+        // ...but an older one doesn't, and the same one is left alone.
+        assert_eq!(pick_login((&login("cur"), 9), vec![(login("old"), 3)]), None);
+        assert_eq!(pick_login((&login("cur"), 1), vec![(login("cur"), 9)]), None);
+        // Instances without a session don't count.
+        assert_eq!(pick_login((&none, 0), vec![(none.clone(), 9)]), None);
+    }
+
+    #[test]
+    fn strip_then_apply_login() {
+        let mut tpl = json!({"stringSettings": {"sessionkey": "other", "playername": "Someone", "language": "de"}, "boolSettings": {"hasGameServer": true}});
+        strip_auth(&mut tpl);
+        assert!(tpl["stringSettings"].get("sessionkey").is_none());
+        assert_eq!(tpl["stringSettings"]["language"], "de");
+        let acc = extract_auth(&json!({"stringSettings": {"sessionkey": "mine", "playername": "ay0"}}));
+        let mut empty = Value::Object(Map::new());
+        apply_auth(&mut empty, &acc);
+        assert_eq!(empty["stringSettings"]["sessionkey"], "mine");
     }
 
     #[test]

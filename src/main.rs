@@ -11,6 +11,7 @@ mod game;
 mod instance;
 mod jobs;
 mod launch;
+mod log;
 mod moddb;
 mod net;
 mod paths;
@@ -22,6 +23,11 @@ mod widgets;
 mod window;
 
 fn main() -> eframe::Result {
+    log::init();
+    // For checking the crash handler: SAGA_TEST_CRASH=1 crashes right after start.
+    if std::env::var_os("SAGA_TEST_CRASH").is_some() {
+        panic!("Test crash requested with SAGA_TEST_CRASH");
+    }
     let viewport = egui::ViewportBuilder::default()
         .with_title("Saga Launcher")
         .with_app_id("saga-launcher")

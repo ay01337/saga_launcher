@@ -164,8 +164,26 @@ impl App {
                 self.actions.push(Action::CheckUpdates(id.clone()));
             }
         });
-        let w = s.left_width().min(420.0);
-        s.left(|ui| search_box(ui, &mut self.mod_filter, "Filter installed mods", w));
+        let sort_w = 160.0;
+        let w = (s.left_width() - sort_w - 8.0).clamp(160.0, 420.0);
+        let mut sort = self.cfg.mod_sort;
+        s.left(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            search_box(ui, &mut self.mod_filter, "Filter installed mods", w);
+            ui.add_space(8.0);
+            let field = dropdown_field(ui, "mod-sort", &format!("Sort: {}", sort.label()), sort_w);
+            dropdown_popup(&field, false, |ui| {
+                for o in crate::config::ModSort::ALL {
+                    if dropdown_option(ui, o.label(), sort == o).clicked() {
+                        sort = o;
+                    }
+                }
+            });
+        });
+        if sort != self.cfg.mod_sort {
+            self.cfg.mod_sort = sort;
+            self.cfg.save();
+        }
         ui.add_space(12.0);
 
         if mods.is_empty() {
@@ -196,7 +214,7 @@ impl App {
         }
 
         let filter = self.mod_filter.to_lowercase();
-        let shown: Vec<&LocalMod> = mods
+        let mut shown: Vec<&LocalMod> = mods
             .iter()
             .filter(|m| {
                 filter.is_empty()
@@ -205,6 +223,20 @@ impl App {
                     || m.info.authors.iter().any(|a| a.to_lowercase().contains(&filter))
             })
             .collect();
+        {
+            use crate::config::ModSort;
+            let added = |m: &LocalMod| inst.manifest.get(&m.file).map(|e| e.added).filter(|a| *a > 0).unwrap_or(m.created);
+            let name = |m: &LocalMod| m.display_name().to_lowercase();
+            match self.cfg.mod_sort {
+                ModSort::Recent => shown.sort_by(|a, b| added(b).cmp(&added(a)).then_with(|| name(a).cmp(&name(b)))),
+                // The file's last write: the download time for mods the launcher fetched, the
+                // build time of the mod for files that were copied in.
+                ModSort::Updated => shown.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| name(a).cmp(&name(b)))),
+                ModSort::Name => shown.sort_by_key(|m| name(m)),
+                ModSort::Size => shown.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| name(a).cmp(&name(b)))),
+            }
+        }
+        let needed_by = instance::required_by(&mods);
         let enabled = mods.iter().filter(|m| m.enabled).count();
         ui.label(faint(format!("{} mods · {} enabled · {}", mods.len(), enabled, util::fmt_bytes(mods.iter().map(|m| m.size).sum()))));
         ui.add_space(4.0);
@@ -278,11 +310,12 @@ impl App {
         }
 
         for m in shown {
-            self.mod_row(ui, inst, m, updates.get(&m.file));
+            let by = needed_by.get(&m.info.modid.to_lowercase()).map(|v| v.as_slice()).unwrap_or(&[]);
+            self.mod_row(ui, inst, m, updates.get(&m.file), by);
         }
     }
 
-    fn mod_row(&mut self, ui: &mut Ui, inst: &Instance, m: &LocalMod, update: Option<&crate::jobs::UpdateInfo>) {
+    fn mod_row(&mut self, ui: &mut Ui, inst: &Instance, m: &LocalMod, update: Option<&crate::jobs::UpdateInfo>, needed_by: &[String]) {
         let h = dense(64.0, 46.0);
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
         if !ui.is_rect_visible(rect) {
@@ -323,12 +356,32 @@ impl App {
         if !m.info.authors.is_empty() {
             sub.push(format!("by {}", m.info.authors.join(", ")));
         }
-        if manifest.as_ref().is_some_and(|e| e.dependency) {
-            sub.push("dependency".into());
+        let is_dep = manifest.as_ref().is_some_and(|e| e.dependency);
+        if !needed_by.is_empty() {
+            let mut names = needed_by.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
+            if needed_by.len() > 2 {
+                names.push_str(&format!(" +{}", needed_by.len() - 2));
+            }
+            sub.push(format!("needed by {names}"));
+        } else if is_dep {
+            sub.push("unused dependency".into());
         }
         sub.push(m.file.clone());
         let sub = layout_trunc(ui, &sub.join("  ·  "), regular(12.5), TEXT_FAINT, tw, 1);
-        ui.painter().galley(pos2(text_x, rect.center().y + 3.0), sub, TEXT_FAINT);
+        let sub_rect = Rect::from_min_size(pos2(text_x, rect.center().y + 3.0), sub.size());
+        ui.painter().galley(sub_rect.min, sub, TEXT_FAINT);
+        if ui.rect_contains_pointer(sub_rect) {
+            if !needed_by.is_empty() {
+                resp.clone().on_hover_ui_at_pointer(|ui| {
+                    ui.label(egui::RichText::new(format!("Needed by {} mod{}", needed_by.len(), if needed_by.len() == 1 { "" } else { "s" })).font(semibold(13.0)).color(TEXT));
+                    for n in needed_by {
+                        ui.label(format!("• {n}"));
+                    }
+                });
+            } else if is_dep {
+                resp.clone().on_hover_text_at_pointer("Installed as a dependency, but no installed mod needs it anymore.");
+            }
+        }
 
         // Right side controls.
         let mut clicked_control = false;

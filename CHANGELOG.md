@@ -1,0 +1,22 @@
+# Changelog
+
+## Unreleased
+
+### Added
+- Sort for an instance's mods: Recent, Updated, Name, Size
+- Dependencies show which mods need them ("needed by …"); libraries nothing needs anymore are marked "unused dependency"
+- Click a mod's author to see all of their mods
+- "Update available" button in the title bar when a new version is on GitHub (can be turned off in Settings)
+- Crash reports and logs: `launcher.log` in plain words, `debug.log` for bug reports, `crash.log` when something goes wrong ("Open" button under Settings → Storage)
+- The .exe now has the Saga icon and version details
+- The shared login is checked on startup and when instances are created or deleted, so a login is never lost
+
+### Changed
+- Rounder app icon with a highlight that follows the corners
+- "Forget login" now signs out of every instance, not just the launcher
+
+### Fixed
+- Pasting text copied from other apps
+- Some ModDB mods failed to load with "invalid type: null"
+- New instances asked you to log in again
+- Uneven padding around the swipe-to-start bar

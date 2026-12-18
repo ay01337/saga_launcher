@@ -128,6 +128,7 @@ fn tour(h: &mut Harness<'_, App>, prefix: &str) {
         settle(h, 1.2);
         save(h, &format!("{prefix}{name}"));
     }
+    h.state_mut().rescan(&first);
     for (name, tab) in [("mods", InstTab::Mods), ("worlds", InstTab::Worlds), ("logs", InstTab::Logs), ("isettings", InstTab::Settings)] {
         h.state_mut().view = View::Instance(first.clone());
         h.state_mut().inst_tab = tab;
@@ -157,6 +158,54 @@ fn ui_shots() {
     click(&mut h, pos2(1148.0, 206.0));
     save(&mut h, "browse-sort");
     click(&mut h, pos2(640.0, 40.0));
+    // Clicking an author's name: Browse narrowed to their mods.
+    click(&mut h, pos2(610.0, 277.0));
+    save(&mut h, "browse-author");
+    h.state_mut().browse_author = None;
+
+    // A newer launcher release: the button in the title bar.
+    h.state_mut().view = View::Home;
+    h.state_mut().launcher_update = Some(crate::jobs::LauncherRelease { version: "0.2.0".into(), url: String::new() });
+    hover(&mut h, pos2(400.0, 300.0));
+    save(&mut h, "update-available");
+    hover(&mut h, pos2(750.0, 16.0));
+    save(&mut h, "update-available-hover");
+    h.state_mut().launcher_update = None;
+
+    // The instance's mods sorted by last update, and the "needed by" tooltip.
+    let first = h.state().instances.iter().find(|i| i.name == "Survival Plus").map(|i| i.id.clone()).unwrap();
+    h.state_mut().view = View::Instance(first.clone());
+    h.state_mut().inst_tab = InstTab::Mods;
+    h.state_mut().rescan(&first);
+    h.state_mut().cfg.mod_sort = crate::config::ModSort::Updated;
+    settle(&mut h, 1.0);
+    save(&mut h, "instance-mods-updated");
+    h.state_mut().cfg.mod_sort = crate::config::ModSort::Name;
+    hover(&mut h, pos2(590.0, 422.0));
+    settle(&mut h, 1.2);
+    save(&mut h, "instance-mods-neededby");
+    h.remove_cursor();
+
+    // Holding the long-slide knob of the first sidebar instance, part way along.
+    h.state_mut().view = View::Home;
+    settle(&mut h, 0.3);
+    for (x, name) in [(34.0, "swipe-hold"), (110.0, "swipe-mid")] {
+        let start = pos2(34.0, 352.0);
+        h.hover_at(start);
+        h.step();
+        let modifiers = egui::Modifiers::default();
+        h.event(egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers });
+        h.step();
+        for i in 1..=8 {
+            h.hover_at(pos2(34.0 + (x - 34.0) * i as f32 / 8.0, 352.0));
+            h.step();
+        }
+        settle(&mut h, 0.4);
+        save(&mut h, name);
+        h.event(egui::Event::PointerButton { pos: pos2(40.0, 352.0), button: egui::PointerButton::Primary, pressed: false, modifiers });
+        h.hover_at(pos2(600.0, 600.0));
+        settle(&mut h, 0.5);
+    }
     if std::env::var_os("SAGA_SHOT_QUICK").is_some() {
         return;
     }

@@ -24,6 +24,9 @@ pub struct ManifestEntry {
     /// Installed automatically as a dependency of another mod.
     #[serde(default)]
     pub dependency: bool,
+    /// When the mod was first installed (unix seconds); kept across updates. 0 = unknown.
+    #[serde(default)]
+    pub added: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -261,6 +264,11 @@ pub struct LocalMod {
     pub has_icon: bool,
     /// Whether `info` came from a modinfo.json (vs. guessed from the file name).
     pub has_info: bool,
+    /// When the file appeared in the instance (unix seconds; creation time where the
+    /// system keeps one, else the last write).
+    pub created: i64,
+    /// Last write of the file (unix seconds).
+    pub modified: i64,
 }
 
 impl LocalMod {
@@ -411,6 +419,44 @@ pub fn read_zip_entry(path: &Path, entry: &str) -> Option<Vec<u8>> {
     Some(buf)
 }
 
+/// (created, modified) of a file in unix seconds; 0 where unknown.
+pub fn file_times(path: &Path) -> (i64, i64) {
+    let secs = |t: std::io::Result<std::time::SystemTime>| {
+        t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0)
+    };
+    match std::fs::metadata(path) {
+        Ok(m) => {
+            let modified = secs(m.modified());
+            let created = secs(m.created());
+            (if created > 0 { created } else { modified }, modified)
+        }
+        Err(_) => (0, 0),
+    }
+}
+
+/// For each installed mod's modid (lowercase), the names of the other installed mods that
+/// list it as a dependency. The game itself ("game", "survival", "creative") is left out.
+pub fn required_by(mods: &[LocalMod]) -> std::collections::HashMap<String, Vec<String>> {
+    let mut out: std::collections::HashMap<String, Vec<String>> = Default::default();
+    for m in mods {
+        for (dep, _) in &m.info.dependencies {
+            let d = dep.to_lowercase();
+            if matches!(d.as_str(), "game" | "survival" | "creative") || d == m.info.modid.to_lowercase() {
+                continue;
+            }
+            let list = out.entry(d).or_default();
+            let name = m.display_name().to_string();
+            if !list.contains(&name) {
+                list.push(name);
+            }
+        }
+    }
+    for v in out.values_mut() {
+        v.sort_by_key(|n| n.to_lowercase());
+    }
+    out
+}
+
 fn is_mod_file(name: &str) -> bool {
     let l = name.to_lowercase();
     l.ends_with(".zip") || l.ends_with(".dll") || l.ends_with(".cs")
@@ -445,7 +491,8 @@ fn scan_dir(dir: &Path, enabled: bool, out: &mut Vec<LocalMod>) {
             let stem = Path::new(&file).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
             ModInfo { name: stem.clone(), modid: stem.to_lowercase(), ..Default::default() }
         });
-        out.push(LocalMod { file, path, enabled, is_dir, size, info, has_icon, has_info });
+        let (created, modified) = file_times(&path);
+        out.push(LocalMod { file, path, enabled, is_dir, size, info, has_icon, has_info, created, modified });
     }
 }
 
@@ -677,7 +724,22 @@ mod tests {
             },
             has_icon: false,
             has_info: true,
+            created: 0,
+            modified: 0,
         }
+    }
+
+    #[test]
+    fn required_by_lists_every_dependent() {
+        let mods = vec![
+            lm("a.zip", "a", "1.0.0", true, &[("game", "1.22.0"), ("lib", "")]),
+            lm("b.zip", "b", "1.0.0", true, &[("LIB", "1.0.0"), ("other", "")]),
+            lm("lib.zip", "lib", "1.0.0", true, &[]),
+        ];
+        let r = required_by(&mods);
+        assert_eq!(r.get("lib").unwrap(), &vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(r.get("other").unwrap(), &vec!["b".to_string()]);
+        assert!(!r.contains_key("game"));
     }
 
     #[test]

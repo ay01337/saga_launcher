@@ -15,6 +15,31 @@ pub enum LaunchStyle {
     LongSlide,
 }
 
+/// Order of the mods list inside an instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ModSort {
+    /// Newest added first.
+    Recent,
+    /// Most recently updated (or added) first.
+    Updated,
+    #[default]
+    Name,
+    /// Biggest first.
+    Size,
+}
+
+impl ModSort {
+    pub const ALL: [ModSort; 4] = [ModSort::Recent, ModSort::Updated, ModSort::Name, ModSort::Size];
+    pub fn label(self) -> &'static str {
+        match self {
+            ModSort::Recent => "Recent",
+            ModSort::Updated => "Updated",
+            ModSort::Name => "Name",
+            ModSort::Size => "Size",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -36,6 +61,9 @@ pub struct Config {
     /// Ask before downloading the libraries a newly installed mod needs.
     pub ask_dependencies: bool,
     pub launch_style: LaunchStyle,
+    pub mod_sort: ModSort,
+    /// Look for a newer Saga Launcher release on GitHub at startup.
+    pub check_updates: bool,
 }
 
 impl Default for Config {
@@ -55,6 +83,8 @@ impl Default for Config {
             close_to_tray: false,
             ask_dependencies: true,
             launch_style: LaunchStyle::LongSlide,
+            mod_sort: ModSort::Name,
+            check_updates: true,
         }
     }
 }

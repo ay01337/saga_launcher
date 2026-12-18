@@ -222,11 +222,15 @@ impl App {
 
         match style {
             LaunchStyle::LongSlide => {
-                let track = Rect::from_min_max(
-                    pos2(av.left() - 3.0, av.top() - 3.0),
-                    pos2(rect.right() - pad + 3.0, av.bottom() + 3.0),
-                );
-                let max_off = (track.right() - 3.0 - av_s) - av.left();
+                // The track fills the whole row and the knob sits the same distance from
+                // every edge of it, snapped to whole pixels so the borders stay even.
+                let ppp = ctx.pixels_per_point();
+                let snap = |v: f32| (v * ppp).round() / ppp;
+                let track = Rect::from_min_max(pos2(snap(rect.left()), snap(rect.top())), pos2(snap(rect.right()), snap(rect.bottom())));
+                let gap = snap(pad);
+                // At rest the knob is the icon (8 px in); while held it slides to `gap` in.
+                let rest_shift = av.left() - (track.left() + gap);
+                let max_off = (track.right() - gap - av_s) - av.left();
                 let mut off: f32 = ui.data(|d| d.get_temp(sid).unwrap_or(0.0));
                 let kresp = ui.interact(av.translate(vec2(off, 0.0)), sid, Sense::click_and_drag());
                 on_control = kresp.hovered() || kresp.is_pointer_button_down_on();
@@ -254,7 +258,8 @@ impl App {
                 ui.data_mut(|d| d.insert_temp(sid, off));
                 let shown = ctx.animate_value_with_time(sid.with("anim"), off, if kresp.dragged() { 0.0 } else { 0.22 });
                 swipe_t = ctx.animate_bool_with_time(sid.with("hold"), holding, 0.14);
-                let knob = av.translate(vec2(shown, 0.0));
+                let knob_x = snap(av.left() + shown - rest_shift * swipe_t * (1.0 - (shown / max_off.max(1.0)).min(1.0)));
+                let knob = Rect::from_min_size(pos2(knob_x, track.top() + gap), vec2(av_s, av_s));
 
                 let p = ui.painter();
                 if swipe_t > 0.01 {
@@ -263,8 +268,8 @@ impl App {
                     p.rect_stroke(track, 0, Stroke::new(1.0, theme::alpha(BORDER, swipe_t)), StrokeKind::Inside);
                     if shown > 1.0 {
                         let dark = Color32::from_rgb(0x06, 0x04, 0x02);
-                        let (l, r) = (track.left() + 6.0, knob.center().x);
-                        let (y0, y1) = (track.top() + 3.0, track.bottom() - 3.0);
+                        let (l, r) = (track.left() + 1.0, knob.center().x);
+                        let (y0, y1) = (track.top() + 1.0, track.bottom() - 1.0);
                         let mut mesh = egui::Mesh::default();
                         mesh.colored_vertex(pos2(l, y0), theme::alpha(fill, swipe_t));
                         mesh.colored_vertex(pos2(r, y0), theme::alpha(dark, swipe_t));
@@ -307,7 +312,7 @@ impl App {
                     pos2(rect.right() - pad, rect.bottom() - pad + 2.0),
                 );
                 text_right = track.left() - 8.0;
-                let inset = 2.5;
+                let inset = 3.0;
                 let knob_h = track.height() - inset * 2.0;
                 let knob_w = (knob_h * 0.72).round();
                 let max_off = track.width() - inset * 2.0 - knob_w;

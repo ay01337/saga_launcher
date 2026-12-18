@@ -113,6 +113,8 @@ pub enum Action {
     CheckUpdates(String),
     ImportFiles { instance: String, files: Vec<PathBuf> },
     PickModFiles(String),
+    /// Opens Browse showing every mod by this author.
+    ShowAuthor(String),
     /// Asks for a picture file and makes it the instance's badge.
     PickInstanceIcon(String),
     ClearInstanceIcon(String),
@@ -165,6 +167,8 @@ pub struct App {
     pub pending_launch: HashSet<String>,
     pub toasts: Vec<Toast>,
     pub account: Option<String>,
+    /// A newer launcher release, shown as a button in the title bar.
+    pub launcher_update: Option<jobs::LauncherRelease>,
 
     pub view: View,
     pub history: Vec<View>,
@@ -175,6 +179,8 @@ pub struct App {
     // Browse state
     pub browse_text: String,
     pub browse_tags: Vec<String>,
+    /// Browse shows only this author's mods (set by clicking an author's name).
+    pub browse_author: Option<String>,
     pub browse_results: Vec<usize>,
     pub browse_key: Option<Query>,
     pub browse_scroll_reset: bool,
@@ -208,6 +214,11 @@ impl App {
         let (tx, rx) = crossbeam_channel::unbounded();
         let bus = Bus::new(tx, cc.egui_ctx.clone());
         let instances = instance::load_all();
+        // A login made while the launcher wasn't watching lives only inside an instance.
+        if launch::sync_login(&instances) {
+            crate::log::info("Found a newer Vintage Story login inside an instance and saved it for all instances");
+        }
+        crate::log::debug(format!("{} instances", instances.len()));
         let mut app = App {
             thumbs: Thumbs::new(cc.egui_ctx.clone()),
             backdrop: None,
@@ -238,6 +249,7 @@ impl App {
             pending_launch: HashSet::new(),
             toasts: vec![],
             account: launch::account_name(),
+            launcher_update: None,
             view: View::Home,
             history: vec![],
             view_changed: 0.0,
@@ -245,6 +257,7 @@ impl App {
             actions: vec![],
             browse_text: String::new(),
             browse_tags: vec![],
+            browse_author: None,
             browse_results: vec![],
             browse_key: None,
             browse_scroll_reset: false,
@@ -263,6 +276,9 @@ impl App {
         app.refresh_installs();
         jobs::load_catalog(&app.bus, false);
         jobs::load_game_releases(&app.bus);
+        if app.cfg.check_updates {
+            jobs::check_launcher_update(&app.bus);
+        }
         jobs::load_version_tags(&app.bus);
         for inst in app.instances.clone() {
             app.rescan(&inst.id);
@@ -403,7 +419,9 @@ impl App {
 
     pub fn toast(&mut self, kind: ToastKind, title: impl Into<String>, body: impl Into<String>) {
         let ttl = if kind == ToastKind::Error { 9.0 } else { 4.5 };
-        self.toasts.push(Toast { kind, title: title.into(), body: body.into(), born: -1.0, ttl, link: None, seq: 0 });
+        let (title, body) = (title.into(), body.into());
+        log_toast(kind, &title, &body);
+        self.toasts.push(Toast { kind, title, body, born: -1.0, ttl, link: None, seq: 0 });
     }
 
     pub fn navigate(&mut self, v: View) {
@@ -504,6 +522,7 @@ impl App {
                         self.toast(ToastKind::Success, title, body);
                     }
                     Err(e) => {
+                        crate::log::debug(format!("Task \"{}\" failed: {e}", task.title));
                         if e != "Cancelled" {
                             self.toast(ToastKind::Error, format!("{} failed", task.title), e);
                         }
@@ -584,6 +603,7 @@ impl App {
                 if let Some(inst) = self.instance_mut(&instance) {
                     inst.last_played = util::now_unix();
                     let _ = inst.save();
+                    crate::log::info(format!("Started {} (Vintage Story {})", inst.name, inst.game_version));
                 }
                 self.instances.sort_by(|a, b| b.last_played.cmp(&a.last_played).then(b.created.cmp(&a.created)));
             }
@@ -600,9 +620,12 @@ impl App {
                     }
                     let _ = inst.save();
                 }
+                crate::log::info(format!("{name} closed after {}", util::fmt_duration(secs)));
+                crate::log::debug(format!("Game exit code: {code:?}"));
                 self.account = launch::account_name();
                 if code.is_some_and(|c| c != 0) && secs < 120 {
                     let logs = self.instance(&instance).map(|i| i.logs_dir());
+                    log_toast(ToastKind::Error, &format!("{name} closed unexpectedly"), "check the Logs tab of the instance");
                     self.toasts.push(Toast {
                         kind: ToastKind::Error,
                         title: format!("{name} closed unexpectedly"),
@@ -618,6 +641,7 @@ impl App {
                 }
                 self.log_for = None;
             }
+            Event::LauncherUpdate(r) => self.launcher_update = Some(r),
             Event::LaunchFailed { instance, error } => {
                 self.running.remove(&instance);
                 self.toast(ToastKind::Error, "Couldn't start the game", error);
@@ -655,6 +679,9 @@ impl App {
                     Ok(inst) => {
                         let id = inst.id.clone();
                         self.instances.insert(0, inst);
+                        if launch::sync_login(&self.instances) {
+                            self.account = launch::account_name();
+                        }
                         if self.cfg.browse_target.is_none() {
                             self.cfg.browse_target = Some(id.clone());
                             self.cfg.save();
@@ -672,6 +699,10 @@ impl App {
                     return;
                 }
                 if let Some(inst) = self.instance(&id).cloned() {
+                    // Keep the login if this instance holds the newest one.
+                    if launch::sync_login(&self.instances) {
+                        self.account = launch::account_name();
+                    }
                     match instance::delete(&inst) {
                         Ok(()) => {
                             self.instances.retain(|i| i.id != id);
@@ -833,6 +864,13 @@ impl App {
                 {
                     self.actions.push(Action::ImportFiles { instance, files });
                 }
+            }
+            Action::ShowAuthor(author) => {
+                self.browse_author = Some(author);
+                self.browse_text.clear();
+                self.browse_tags.clear();
+                self.browse_scroll_reset = true;
+                self.navigate(View::Browse);
             }
             Action::PickInstanceIcon(id) => {
                 if let Some(file) = rfd::FileDialog::new()
@@ -1163,12 +1201,21 @@ impl eframe::App for App {
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(theme::TITLEBAR))
             .show(ui, |ui| {
-                if crate::window::title_bar(ui) == crate::window::TitleAction::Close {
-                    if self.cfg.close_to_tray {
-                        self.hide_to_tray(&ctx);
-                    } else {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                let update = self.launcher_update.as_ref().map(|r| format!("Update available  v{} → v{}", env!("CARGO_PKG_VERSION"), r.version));
+                match crate::window::title_bar(ui, update.as_deref()) {
+                    crate::window::TitleAction::Close => {
+                        if self.cfg.close_to_tray {
+                            self.hide_to_tray(&ctx);
+                        } else {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
                     }
+                    crate::window::TitleAction::Update => {
+                        if let Some(r) = &self.launcher_update {
+                            let _ = open::that_detached(&r.url);
+                        }
+                    }
+                    crate::window::TitleAction::None => {}
                 }
             });
 
@@ -1235,5 +1282,18 @@ impl App {
             };
             p.text(inner.center() + vec2(0.0, 28.0), Align2::CENTER_CENTER, msg, semibold(18.0), theme::alpha(TEXT, t));
         });
+    }
+}
+
+/// Every message the launcher shows also goes to launcher.log.
+fn log_toast(kind: ToastKind, title: &str, body: &str) {
+    let lead = match kind {
+        ToastKind::Error => "Problem: ",
+        _ => "",
+    };
+    if body.is_empty() {
+        crate::log::info(format!("{lead}{title}"));
+    } else {
+        crate::log::info(format!("{lead}{title}: {body}"));
     }
 }

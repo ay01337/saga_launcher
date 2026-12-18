@@ -37,6 +37,45 @@ pub enum Event {
     LaunchFailed { instance: String, error: String },
     /// Mods were installed whose dependencies are still missing; the user is asked first.
     DepsNeeded { instance: String, needs: Vec<NeededDeps> },
+    /// A newer Saga Launcher release exists on GitHub.
+    LauncherUpdate(LauncherRelease),
+}
+
+#[derive(Clone, Debug)]
+pub struct LauncherRelease {
+    pub version: String,
+    pub url: String,
+}
+
+/// Checks GitHub for a newer release of the launcher. Quiet on failure (offline, rate
+/// limited, no releases yet): it only writes a line to debug.log.
+pub fn check_launcher_update(bus: &Bus) {
+    #[derive(serde::Deserialize)]
+    struct Release {
+        tag_name: String,
+        html_url: String,
+        #[serde(default)]
+        draft: bool,
+        #[serde(default)]
+        prerelease: bool,
+    }
+    bus.spawn(|bus| {
+        let url = "https://api.github.com/repos/ay01337/saga_launcher/releases/latest";
+        match net::get_json::<Release>(url) {
+            Ok(r) if !r.draft && !r.prerelease => {
+                let latest = r.tag_name.trim_start_matches(['v', 'V']).to_string();
+                let current = env!("CARGO_PKG_VERSION");
+                if util::cmp_versions(&latest, current) == std::cmp::Ordering::Greater {
+                    crate::log::info(format!("Saga Launcher {latest} is available (you have {current})"));
+                    bus.send(Event::LauncherUpdate(LauncherRelease { version: latest, url: r.html_url }));
+                } else {
+                    crate::log::debug(format!("Launcher is up to date ({current}, latest release {latest})"));
+                }
+            }
+            Ok(_) => {}
+            Err(e) => crate::log::debug(format!("Update check failed: {e}")),
+        }
+    });
 }
 
 /// A freshly installed mod and the dependencies (modid, minimum version) it still needs.
@@ -302,6 +341,15 @@ impl<'a> InstallCtx<'a> {
             .filter(|e| e.modid.eq_ignore_ascii_case(&modid))
             .map(|e| e.dependency)
             .collect();
+        // An update keeps the date the mod was first added.
+        let added = self
+            .inst
+            .manifest
+            .values()
+            .filter(|e| e.modid.eq_ignore_ascii_case(&modid) && e.added > 0)
+            .map(|e| e.added)
+            .min()
+            .unwrap_or_else(util::now_unix);
         let is_dependency = if as_dependency {
             !previous.contains(&false)
         } else {
@@ -329,6 +377,7 @@ impl<'a> InstallCtx<'a> {
                 version: release.modversion.clone(),
                 name: detail.name.clone(),
                 dependency: is_dependency,
+                added,
             },
         ));
         self.present.insert(modid_l, release.modversion.clone());
@@ -350,6 +399,8 @@ impl<'a> InstallCtx<'a> {
                 ..Default::default()
             }),
             has_icon: false,
+            created: util::now_unix(),
+            modified: util::now_unix(),
         });
 
         if let Some(info) = info {

@@ -19,6 +19,19 @@ where
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
+/// A list of strings that may be null, or hold nulls or numbers among its entries
+/// (some mods' tag lists do: `["Crafting", null, "Creatures"]`). Empty entries are dropped.
+fn string_list<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let v = Option::<Vec<serde_json::Value>>::deserialize(d)?.unwrap_or_default();
+    Ok(v.into_iter()
+        .filter_map(|e| match e {
+            serde_json::Value::String(s) if !s.trim().is_empty() => Some(s),
+            serde_json::Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        })
+        .collect())
+}
+
 /// Some numeric fields arrive as strings ("200") — accept both.
 fn lenient_i64<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
@@ -45,7 +58,7 @@ pub struct ModSummary {
     pub name: String,
     #[serde(deserialize_with = "null_default", default)]
     pub summary: String,
-    #[serde(deserialize_with = "null_default", default)]
+    #[serde(deserialize_with = "string_list", default)]
     pub modidstrs: Vec<String>,
     #[serde(deserialize_with = "null_default", default)]
     pub author: String,
@@ -57,7 +70,7 @@ pub struct ModSummary {
     pub kind: String,
     #[serde(deserialize_with = "null_default", default)]
     pub logo: String,
-    #[serde(deserialize_with = "null_default", default)]
+    #[serde(deserialize_with = "string_list", default)]
     pub tags: Vec<String>,
     #[serde(deserialize_with = "null_default", default)]
     pub lastreleased: String,
@@ -78,7 +91,7 @@ pub struct Release {
     pub fileid: i64,
     #[serde(deserialize_with = "lenient_i64", default)]
     pub downloads: i64,
-    #[serde(deserialize_with = "null_default", default)]
+    #[serde(deserialize_with = "string_list", default)]
     pub tags: Vec<String>,
     #[serde(deserialize_with = "null_default", default)]
     pub modidstr: String,
@@ -168,7 +181,7 @@ pub struct ModDetail {
     pub created: String,
     #[serde(deserialize_with = "null_default", default)]
     pub lastreleased: String,
-    #[serde(deserialize_with = "null_default", default)]
+    #[serde(deserialize_with = "string_list", default)]
     pub tags: Vec<String>,
     #[serde(deserialize_with = "null_default", default)]
     pub releases: Vec<Release>,
@@ -349,6 +362,8 @@ pub struct Query {
     pub sort: SortBy,
     pub side: SideFilter,
     pub tags: Vec<String>,
+    /// Only mods by this author (case-insensitive).
+    pub author: Option<String>,
     pub only: Option<std::sync::Arc<HashSet<i64>>>,
     pub include_other: bool,
 }
@@ -419,6 +434,9 @@ impl Catalog {
                 }
             }
             if !q.tags.is_empty() && !q.tags.iter().all(|t| m.tags.contains(t)) {
+                continue;
+            }
+            if q.author.as_ref().is_some_and(|a| !m.author.trim().eq_ignore_ascii_case(a.trim())) {
                 continue;
             }
             if let Some(only) = &q.only {
@@ -518,6 +536,21 @@ pub fn refresh_catalog() -> Result<Catalog, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn null_entries_in_tag_lists_are_skipped() {
+        // Mods 2019 and 4591 on the ModDB had `null` among their tags.
+        let json = r#"{"statuscode":"200","mod":{"modid":2019,"assetid":1,"name":"X","text":"","author":"A","tags":["Crafting",null,"Creatures"],"releases":[],"screenshots":[]}}"#;
+        let r: super::ModResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(r.m.unwrap().tags, vec!["Crafting".to_string(), "Creatures".to_string()]);
+        // Optionally also a real response saved to disk.
+        if let Ok(path) = std::env::var("SAGA_TEST_MODJSON") {
+            for p in path.split(';') {
+                let r: super::ModResponse = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+                assert!(r.m.is_some(), "{p}");
+            }
+        }
+    }
+
     use super::*;
 
     fn rel(v: &str, tags: &[&str], created: &str) -> Release {
