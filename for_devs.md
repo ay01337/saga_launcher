@@ -15,6 +15,7 @@ Vintage Story's limits, and how to test changes. For the normal overview see the
 - [Tech stack](#tech-stack)
 - [Project layout](#project-layout)
 - [Development](#development)
+- [Releasing](#releasing)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -176,6 +177,24 @@ Optional extras for the renders:
 both sides centred, right side placed first so nothing overlaps). Dialog buttons use
 `widgets::dialog_buttons`, and settings rows use `views::instance::row`. Corners are square
 everywhere; the app icon is the only rounded thing.
+
+## Releasing
+
+Releases are built by GitHub Actions (`.github/workflows/release.yml`) on a clean Windows machine:
+
+1. Set the new version in `Cargo.toml` (for example `0.2.0`).
+2. In `CHANGELOG.md`, rename `## Unreleased` to `## 0.2.0`.
+3. Commit, then tag and push:
+
+```powershell
+git tag v0.2.0
+git push origin main v0.2.0
+```
+
+The workflow checks that the tag matches `Cargo.toml`, runs the tests, builds
+`saga-launcher.exe` and creates the GitHub release with the exe, a `SHA256.txt` and that
+version's changelog section as release notes. The launcher's update check then finds it
+(once the repository is public).
 
 ## Contributing
 
