@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-19
 
 ### Added
 - Sort for an instance's mods: Recent, Updated, Name, Size
