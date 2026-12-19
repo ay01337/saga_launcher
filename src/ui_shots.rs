@@ -107,9 +107,9 @@ fn deps_dialog(h: &mut Harness<'_, App>) {
         instance: id,
         needs: vec![NeededDeps {
             owner: "Expanded Foods: Core".into(),
-            version: "2.0.2".into(),
+            version: "2.0.0-dev.19".into(),
             file: "x.zip".into(),
-            deps: vec![("carryonlib".into(), "1.0.0".into()), ("vsimgui".into(), "".into())],
+            deps: vec![("aculinaryartillery".into(), "2.0.0-dev.33".into())],
         }],
         never: false,
     });

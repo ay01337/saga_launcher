@@ -1,1 +1,9 @@
 /target
+
+# ModDB listing material (kept locally only)
+docs/moddb/
+
+# Unused docs images (kept locally only)
+docs/design-preview.svg
+docs/screenshots/*
+!docs/screenshots/home.png

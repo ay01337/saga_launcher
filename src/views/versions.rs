@@ -461,7 +461,7 @@ impl App {
                 Dialog::ConfirmDependencies { instance, needs, never } => {
                     let dep_label = |(id, min): &(String, String)| {
                         let n = self.dep_name(id);
-                        if min.is_empty() || min == "*" { n } else { format!("{n} {min}") }
+                        if min.is_empty() || min == "*" || n.contains(min.as_str()) { n } else { format!("{n} {min}") }
                     };
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
@@ -480,7 +480,12 @@ impl App {
                         };
                         let mut job = egui::text::LayoutJob::default();
                         let fmt = |c| egui::TextFormat { font_id: regular(14.0), color: c, ..Default::default() };
-                        job.append(&format!("{} {}", n.owner, n.version), 0.0, fmt(TEXT));
+                        let owner = if n.version.is_empty() || n.owner.contains(n.version.as_str()) {
+                            n.owner.clone()
+                        } else {
+                            format!("{} {}", n.owner, n.version)
+                        };
+                        job.append(&owner, 0.0, fmt(TEXT));
                         job.append(" needs ", 0.0, fmt(TEXT_DIM));
                         job.append(&list, 0.0, fmt(theme::accent()));
                         job.append(" to work.", 0.0, fmt(TEXT_DIM));
@@ -579,8 +584,36 @@ impl App {
         self.catalog
             .as_ref()
             .and_then(|c| c.by_modidstr(modid))
-            .map(|m| m.name.clone())
+            .map(|m| strip_version(&m.name).to_string())
             .unwrap_or_else(|| modid.to_string())
+    }
+}
+
+/// Drops a version some ModDB names carry at the end ("A Culinary Artillery 2.0.0-dev.33"),
+/// so a needed version isn't shown twice.
+fn strip_version(name: &str) -> &str {
+    match name.trim_end().rsplit_once(' ') {
+        Some((head, last))
+            if !head.trim().is_empty()
+                && last.trim_start_matches(['v', 'V']).starts_with(|c: char| c.is_ascii_digit())
+                && last.contains('.') =>
+        {
+            head.trim_end()
+        }
+        _ => name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn strips_trailing_version() {
+        use super::strip_version;
+        assert_eq!(strip_version("A Culinary Artillery 2.0.0-dev.33"), "A Culinary Artillery");
+        assert_eq!(strip_version("Expanded Foods: Core v2.0.0"), "Expanded Foods: Core");
+        assert_eq!(strip_version("Carry On"), "Carry On");
+        assert_eq!(strip_version("Rivers"), "Rivers");
+        assert_eq!(strip_version("1.21"), "1.21");
     }
 }
 
