@@ -47,10 +47,10 @@ Its easy to pronounce even for English speakers, so I was sold on the idea and j
 
 ### Install
 
-There are no prebuilt downloads yet. Once there are, they will be on the [Releases](https://github.com/ay01337/saga_launcher/releases) page.
-Its a single `saga-launcher.exe` that needs no installer; put it anywhere and run it.
+Download `saga-launcher.exe` from the [latest release](https://github.com/ay01337/saga_launcher/releases/latest).
+Its a single exe that needs no installer; put it anywhere and run it.
 
-Until then you have to build it yourself, how that works is in the [technical details](for_devs.md#building-from-source).
+If you want to build it yourself instead, how that works is in the [technical details](for_devs.md#building-from-source).
 
 **"Windows protected your PC"?** The first time you start it, Windows might show this warning. Thats because the launcher is new and not code-signed (signing certificates are expensive for a hobby project), it doesnt mean the file is harmful. Click **More info**, then **Run anyway**.
 Only download Saga Launcher from here or its official ModDB page.
@@ -75,7 +75,6 @@ Open an [issue](https://github.com/ay01337/saga_launcher/issues) and attach the 
 - **Mods that are only hosted outside the ModDB** (GitHub, Discord) can't be downloaded by the launcher. It tells you their names so you can get them yourself.
 - **Chinese, Japanese and Korean text** in a handful of mod names shows as boxes, to keep memory
   use low. This is cuz my original request was "lowest memory usage possible" xd.
-- **No prebuilt releases** yet.
 
 ### Contributing & License
 
