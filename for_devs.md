@@ -5,7 +5,7 @@
 ![License](https://img.shields.io/badge/license-GPL--3.0-352a1e)
 
 Everything technical about Saga Launcher: how to build it, where data lives, how it works around
-Vintage Story's limits, and how to test changes. For the normal overview see the [README](README.md).
+Vintage Story's limits, and how releases work. For the normal overview see the [README](README.md).
 
 - [Building from source](#building-from-source)
 - [Where data lives](#where-data-lives)
@@ -35,8 +35,9 @@ The exe is written to `target\release\saga-launcher.exe`. It is a single self-co
 
 ## Where data lives
 
-Everything is stored in `%APPDATA%\Saga Launcher` (set the `SAGA_HOME` environment variable to
-use another folder):
+Everything is stored in `%APPDATA%\Saga Launcher`, or in the folder picked in the first-start
+setup (saved as a path in `%APPDATA%\Saga Launcher\location.txt`). The `SAGA_HOME` environment
+variable overrides both:
 
 ```
 config.json        launcher settings
@@ -47,7 +48,25 @@ cache\             ModDB catalogue and thumbnails
 logs\              launcher.log, debug.log, crash.log (+ .prev.log of the last run)
 ```
 
-Your regular Vintage Story install and its `%APPDATA%\VintagestoryData` folder are never written to.
+Your regular Vintage Story install and its `%APPDATA%\VintagestoryData` folder are never written
+to. The one exception: importing it with "Move" for the worlds takes `Saves`, `Backups` and `Maps`
+out of it.
+
+The launcher also keeps `Saga Launcher.lnk` in the Start menu
+(`%APPDATA%\Microsoft\Windows\Start Menu\Programs`) so Windows search finds it. It's made with
+Windows' own shortcut maker (WScript.Shell, run hidden through PowerShell), remade when the exe
+moves, and removed when the setting is turned off.
+
+### Importing a regular install
+
+"Import Vintage Story" (Library, or the first-start setup) makes a new instance from
+`%APPDATA%\VintagestoryData`. Everything is copied into the instance's `data\` folder except
+`Logs`, `Cache` and `CrashReports`. The worlds (`Saves`, `Backups`, `Maps`) are copied, moved or
+left out, as chosen. A move is a rename on the same drive; across drives the worlds are copied
+first and only removed from the old place once every copy worked, and anything already moved goes
+back if something fails. The regular game install is added as an existing install, found in the
+default folder, the Windows uninstall list and Program Files. If no shared login exists yet, the
+regular install's login is taken over.
 
 ## How it works with Vintage Story
 
@@ -133,7 +152,7 @@ src/
   net.rs         HTTP helpers
   thumbs.rs      thumbnail loading and cache
   util.rs        formatting, version compare, small helpers
-  ui_shots.rs    off-screen UI tests
+  shortcut.rs    Start menu shortcut
 build.rs         exe icon and version info
 ```
 
@@ -141,37 +160,10 @@ build.rs         exe icon and version info
 
 ```powershell
 cargo run                 # debug build
-cargo test                # unit tests
 ```
 
-Some tests are opt-in (`--ignored`) because they need the network or a scratch data folder.
-
-**Live ModDB dependency test.** Installs real mods into a throwaway instance:
-
-```powershell
-$env:SAGA_HOME = "$env:TEMP\saga-test-home"
-cargo test live_dependency_flow -- --ignored --nocapture
-```
-
-**Off-screen UI renders.** Renders the real app without a window, with simulated mouse input,
-and saves a PNG of every page, tab and dialog in normal, compact and smallest window sizes. The
-run fails if two widgets share an ID, a common cause of flickering hover effects.
-
-```powershell
-$env:SAGA_HOME = "$env:TEMP\saga-shots-home"
-$env:SAGA_SHOT_DIR = "$env:TEMP\saga-shots"
-cargo test ui_shots -- --ignored --nocapture --test-threads=1
-```
-
-Optional extras for the renders:
-
-| Variable | Effect |
-| --- | --- |
-| `SAGA_SHOT_QUICK=1` | Only the main pages, skips dialogs, compact and small sizes. |
-| `SAGA_TEST_IMPORT=<folder>` | Copies the mod files in that folder into the first test instance. |
-| `SAGA_TEST_SCREENSHOT=<png>` | Stand-in game screenshot for the Home backdrop. |
-| `SAGA_TEST_ICON=<image>` | Custom picture for the second test instance. |
-| `SAGA_PPP=<scale>` | Render at another display scale. |
+Set `SAGA_HOME` to a scratch folder to run the launcher without touching your real data
+(`%APPDATA%\Saga Launcher`).
 
 **Layout conventions.** Rows with content on both sides use `widgets::Strip` (fixed height,
 both sides centred, right side placed first so nothing overlaps). Dialog buttons use
@@ -183,7 +175,7 @@ everywhere; the app icon is the only rounded thing.
 Releases are built by GitHub Actions (`.github/workflows/release.yml`) on a clean Windows machine:
 
 1. Set the new version in `Cargo.toml` (for example `0.2.0`).
-2. In `CHANGELOG.md`, rename `## Unreleased` to `## 0.2.0`.
+2. In `CHANGELOG.md`, rename `## unreleased` to `## 0.2.0`.
 3. Commit, then tag and push:
 
 ```powershell
@@ -191,15 +183,15 @@ git tag v0.2.0
 git push origin main v0.2.0
 ```
 
-The workflow checks that the tag matches `Cargo.toml`, runs the tests, builds
+The workflow checks that the tag matches `Cargo.toml`, builds
 `saga-launcher.exe` and creates the GitHub release with the exe, a `SHA256.txt` and that
 version's changelog section as release notes. The launcher's update check then finds it
 (once the repository is public).
 
 ## Contributing
 
-Before opening a PR, please run `cargo test`. For UI changes, also run the off-screen renders
-above and look at the pages you touched. Add a line to [CHANGELOG.md](CHANGELOG.md) for anything
+Before opening a PR, please try your change in the launcher, and for UI changes look at the
+pages you touched in normal and compact mode. Add a line to [CHANGELOG.md](CHANGELOG.md) for anything
 users will notice.
 
 ## License

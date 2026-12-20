@@ -735,8 +735,23 @@ impl App {
     pub fn ui_library(&mut self, ui: &mut Ui) {
         page(ui, "library", |ui| {
             let mut s = Strip::new(ui, PAGE_HEADER_H);
-            if s.right(|ui| Btn::primary("New instance").icon(icon::ADD).height(32.0).show(ui).clicked()) {
+            let can_import = self.regular.is_some();
+            let (new, import) = s.right(|ui| {
+                let new = Btn::primary("New instance").icon(icon::ADD).height(32.0).show(ui).clicked();
+                let import = can_import
+                    && Btn::new("Import Vintage Story")
+                        .icon(icon::IMPORT)
+                        .height(32.0)
+                        .show(ui)
+                        .on_hover_text("Make an instance from your regular Vintage Story install")
+                        .clicked();
+                (new, import)
+            });
+            if new {
                 self.open_create_dialog();
+            }
+            if import {
+                self.open_import_dialog();
             }
             s.left(|ui| ui.vertical(|ui| page_title(ui, "Library", "Your instances. Each one has its own mods, worlds and settings.")));
             header_groove(ui);
@@ -928,6 +943,11 @@ fn paint_glyph(ui: &Ui, r: Rect, glyph: Glyph, a: f32, now: f64) {
     let c = r.center();
     paint_glyph_shape(p, c + vec2(0.0, 1.0), g_of(r), glyph, theme::alpha(Color32::from_black_alpha(140), a), now);
     paint_glyph_shape(p, c, g_of(r), glyph, col, now);
+}
+
+/// the play symbol, for the launch previews
+pub fn paint_play(ui: &Ui, r: Rect, a: f32) {
+    paint_glyph(ui, r, Glyph::Play, a, 0.0);
 }
 
 fn g_of(r: Rect) -> f32 {

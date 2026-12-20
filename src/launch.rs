@@ -304,57 +304,6 @@ pub fn spawn(inst: &Instance, exe: &Path) -> Result<Child, String> {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn auth_roundtrip_nested() {
-        let src = json!({"stringSettings": {"sessionkey": "abc", "playername": "Tyron", "language": "en"}, "intSettings": {"fpslimit": 60}});
-        let auth = extract_auth(&src);
-        assert_eq!(auth.len(), 2);
-        let mut dst = json!({"stringSettings": {"language": "de"}});
-        apply_auth(&mut dst, &auth);
-        assert_eq!(dst["stringSettings"]["sessionkey"], "abc");
-        assert_eq!(dst["stringSettings"]["language"], "de");
-    }
-
-    #[test]
-    fn newest_login_wins() {
-        let login = |key: &str| {
-            let mut m = Map::new();
-            m.insert("/stringSettings/sessionkey".into(), Value::String(key.into()));
-            m
-        };
-        let none = Map::new();
-        // No shared login yet: any instance login is taken, the newest first.
-        assert_eq!(pick_login((&none, 0), vec![(login("a"), 5), (login("b"), 9)]), Some(login("b")));
-        // A newer login inside an instance replaces an older shared one...
-        assert_eq!(pick_login((&login("old"), 3), vec![(login("new"), 9)]), Some(login("new")));
-        // ...but an older one doesn't, and the same one is left alone.
-        assert_eq!(pick_login((&login("cur"), 9), vec![(login("old"), 3)]), None);
-        assert_eq!(pick_login((&login("cur"), 1), vec![(login("cur"), 9)]), None);
-        // Instances without a session don't count.
-        assert_eq!(pick_login((&none, 0), vec![(none.clone(), 9)]), None);
-    }
-
-    #[test]
-    fn strip_then_apply_login() {
-        let mut tpl = json!({"stringSettings": {"sessionkey": "other", "playername": "Someone", "language": "de"}, "boolSettings": {"hasGameServer": true}});
-        strip_auth(&mut tpl);
-        assert!(tpl["stringSettings"].get("sessionkey").is_none());
-        assert_eq!(tpl["stringSettings"]["language"], "de");
-        let acc = extract_auth(&json!({"stringSettings": {"sessionkey": "mine", "playername": "ay0"}}));
-        let mut empty = Value::Object(Map::new());
-        apply_auth(&mut empty, &acc);
-        assert_eq!(empty["stringSettings"]["sessionkey"], "mine");
-    }
-
-    #[test]
-    fn modpaths() {
-        let mut v = json!({"stringListSettings": {"modPaths": ["Mods", "C:\\Users\\x\\AppData\\Roaming\\VintagestoryData\\Mods"]}});
-        fix_mod_paths(&mut v, Path::new("D:\\inst\\data\\Mods"));
-        assert_eq!(v["stringListSettings"]["modPaths"], json!(["Mods", "D:\\inst\\data\\Mods"]));
-    }
-}
+#[cfg(all(test, local_tests))]
+#[path = "tests/launch.rs"]
+mod tests;

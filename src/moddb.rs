@@ -534,59 +534,6 @@ pub fn refresh_catalog() -> Result<Catalog, String> {
     Ok(Catalog::from_mods(file.mods, now))
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn null_entries_in_tag_lists_are_skipped() {
-        // Mods 2019 and 4591 on the ModDB had `null` among their tags.
-        let json = r#"{"statuscode":"200","mod":{"modid":2019,"assetid":1,"name":"X","text":"","author":"A","tags":["Crafting",null,"Creatures"],"releases":[],"screenshots":[]}}"#;
-        let r: super::ModResponse = serde_json::from_str(json).unwrap();
-        assert_eq!(r.m.unwrap().tags, vec!["Crafting".to_string(), "Creatures".to_string()]);
-        // Optionally also a real response saved to disk.
-        if let Ok(path) = std::env::var("SAGA_TEST_MODJSON") {
-            for p in path.split(';') {
-                let r: super::ModResponse = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
-                assert!(r.m.is_some(), "{p}");
-            }
-        }
-    }
-
-    use super::*;
-
-    fn rel(v: &str, tags: &[&str], created: &str) -> Release {
-        Release {
-            releaseid: 1,
-            mainfile: "x".into(),
-            modversion: v.into(),
-            tags: tags.iter().map(|s| s.to_string()).collect(),
-            created: created.into(),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn download_url_handles_relative_links() {
-        let r = Release { mainfile: "/download//a_1.0.zip".into(), fileid: 42, ..Default::default() };
-        assert_eq!(r.download_url().unwrap(), "https://mods.vintagestory.at/download?fileid=42");
-        let r = Release { mainfile: "https://moddbcdn.vintagestory.at/a.zip".into(), fileid: 42, ..Default::default() };
-        assert_eq!(r.download_url().unwrap(), "https://moddbcdn.vintagestory.at/a.zip");
-        let r = Release { mainfile: "/download//a.zip".into(), ..Default::default() };
-        assert!(r.download_url().is_err());
-    }
-
-    #[test]
-    fn picks_stable_exact() {
-        let rs = vec![
-            rel("2.0.0-rc.1", &["1.22.7"], "2026-10-14"),
-            rel("1.14.3", &["1.22.7"], "2026-08-07"),
-            rel("1.10.0", &["1.21.5"], "2025-01-01"),
-        ];
-        let (r, c) = best_release(&rs, "1.22.7", false).unwrap();
-        assert_eq!(r.modversion, "1.14.3");
-        assert_eq!(c, Compat::Exact);
-        let (r, c) = best_release(&rs, "1.21.6", false).unwrap();
-        assert_eq!(r.modversion, "1.10.0");
-        assert_eq!(c, Compat::SameMinor);
-        assert!(best_release(&rs, "1.19.0", false).is_none());
-    }
-}
+#[cfg(all(test, local_tests))]
+#[path = "tests/moddb.rs"]
+mod tests;

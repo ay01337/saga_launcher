@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0 - 2026-12-20
+
+* shortcut is now created on first startup so the application appears in windows search bar
+* you can now import existing instances.
+* added first startup pop up that asks user for some basic settings before they start their saga
+* made it so the installed game version being reused for imports, so it isnt downloaded again
+* added taking over the login from your normal vintage story install when importing
+* added custom folder for saga's files
+* added better detection of installed vintage story versions
+* fixed dependency versions showing twice
+* fixed some mods failing to install due to plain spaces
+
 ## 0.1.0 - 2026-12-19
 
 ### Added

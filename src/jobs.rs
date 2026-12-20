@@ -39,6 +39,41 @@ pub enum Event {
     DepsNeeded { instance: String, needs: Vec<NeededDeps> },
     /// A newer Saga Launcher release exists on GitHub.
     LauncherUpdate(LauncherRelease),
+    /// regular vs install search result
+    RegularFound { data: Option<instance::RegularData>, installs: Vec<Install> },
+    /// regular install imported as this instance
+    InstanceImported(Instance),
+}
+
+/// looks for a regular vs install in the background
+pub fn find_regular(bus: &Bus) {
+    bus.spawn(|bus| {
+        let data = instance::find_regular_data();
+        let installs = game::detect_installs();
+        bus.send(Event::RegularFound { data, installs });
+    });
+}
+
+/// imports the regular install as a new instance
+pub fn import_regular(bus: &Bus, task: u64, data: std::path::PathBuf, name: String, version: String, color: usize, worlds: instance::WorldsMode) {
+    bus.spawn(move |bus| {
+        let mut report = |detail: String, p: Option<f32>| bus.progress(task, detail, p);
+        match instance::import_regular(&data, &name, &version, color, worlds, &mut report) {
+            Ok(inst) => {
+                let mods = std::fs::read_dir(inst.mods_dir()).map(|rd| rd.count()).unwrap_or(0);
+                let worlds_note = match worlds {
+                    instance::WorldsMode::Copy => ", worlds copied",
+                    instance::WorldsMode::Move => ", worlds moved",
+                    instance::WorldsMode::Skip => "",
+                };
+                let msg = format!("Imported {}\n{mods} mod{}{worlds_note}", inst.name, if mods == 1 { "" } else { "s" });
+                crate::log::info(format!("Imported the regular Vintage Story install as {} ({mods} mods{worlds_note})", inst.name));
+                bus.send(Event::InstanceImported(inst));
+                bus.send(Event::TaskDone { id: task, result: Ok(msg) });
+            }
+            Err(e) => bus.send(Event::TaskDone { id: task, result: Err(e) }),
+        }
+    });
 }
 
 #[derive(Clone, Debug)]
@@ -677,132 +712,6 @@ pub fn run_game(bus: &Bus, inst: Instance, exe: std::path::PathBuf, kill: Arc<At
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rel(id: i64, v: &str, tags: &[&str], created: &str) -> moddb::Release {
-        moddb::Release {
-            releaseid: id,
-            mainfile: "x".into(),
-            modversion: v.into(),
-            tags: tags.iter().map(|t| t.to_string()).collect(),
-            created: created.into(),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn picks_release_meeting_minimum() {
-        let rs = vec![
-            rel(1, "1.0.0", &["1.22.7"], "2025-01-01"),
-            rel(2, "1.1.0-rc.1", &["1.22.7"], "2025-02-01"),
-            rel(3, "1.2.0", &["1.23.0"], "2025-03-01"),
-        ];
-        // No minimum: the usual stable pick.
-        assert_eq!(pick_with_min(&rs, "1.22.7", false, "").unwrap().0.releaseid, 1);
-        // Needs a pre-release for this game version.
-        let (r, c, ok) = pick_with_min(&rs, "1.22.7", false, "1.1.0-rc.1").unwrap();
-        assert_eq!((r.releaseid, c, ok), (2, Compat::Exact, true));
-        // Only a release for another game version meets it.
-        let (r, c, ok) = pick_with_min(&rs, "1.22.7", false, "1.2.0").unwrap();
-        assert_eq!((r.releaseid, c, ok), (3, Compat::Manual, true));
-        // Nothing meets it: the usual pick, flagged.
-        let (r, _, ok) = pick_with_min(&rs, "1.22.7", false, "9.0.0").unwrap();
-        assert_eq!((r.releaseid, ok), (1, false));
-    }
-
-    #[test]
-    fn minimum_versions() {
-        assert!(util::meets_min("1.0.0", ""));
-        assert!(util::meets_min("1.0.0", "*"));
-        assert!(util::meets_min("", "2.0.0"));
-        assert!(util::meets_min("1.0.0", "1.0.0-rc.1"));
-        assert!(!util::meets_min("1.0.0-rc.1", "1.0.0"));
-        assert!(!util::meets_min("1.9.9", "2.0"));
-    }
-
-    /// Applies events like the app would, until the task finishes.
-    fn wait(rx: &crossbeam_channel::Receiver<Event>, inst: &mut Instance) -> Result<String, String> {
-        wait_asked(rx, inst).0
-    }
-
-    /// Like `wait`, also returning the dependency prompts the job raised.
-    fn wait_asked(rx: &crossbeam_channel::Receiver<Event>, inst: &mut Instance) -> (Result<String, String>, Vec<NeededDeps>) {
-        let mut asked = vec![];
-        loop {
-            match rx.recv_timeout(Duration::from_secs(300)).expect("timed out") {
-                Event::Manifest { add, remove, .. } => {
-                    for f in remove {
-                        inst.manifest.remove(&f);
-                    }
-                    inst.manifest.extend(add);
-                }
-                Event::TaskProgress { detail, .. } => eprintln!("  … {detail}"),
-                Event::TaskDone { result, .. } => return (result, asked),
-                Event::DepsNeeded { needs, .. } => asked.extend(needs),
-                _ => {}
-            }
-        }
-    }
-
-    /// End to end against the live ModDB. Run with SAGA_HOME set to a scratch folder and
-    /// SAGA_TEST_IMPORT to a folder with CarryOn-*.zip and the compiled TestMod.dll:
-    /// `cargo test live_dependency_flow -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn live_dependency_flow() {
-        assert!(std::env::var_os("SAGA_HOME").is_some(), "set SAGA_HOME to a scratch folder");
-        let src = std::path::PathBuf::from(std::env::var("SAGA_TEST_IMPORT").unwrap());
-        let (tx, rx) = crossbeam_channel::unbounded();
-        let bus = Bus::new(tx, egui::Context::default());
-        let mut inst = instance::create("Dep Test", "1.22.7", 0).unwrap();
-        let files: Vec<_> = std::fs::read_dir(&src).unwrap().flatten().map(|e| e.path()).collect();
-
-        // 1. Importing local files asks before pulling in their dependencies; proceeding
-        //    installs them (CarryOnLib needs a pre-release).
-        import_files(&bus, 1, inst.clone(), files, false, true);
-        let (res, asked) = wait_asked(&rx, &mut inst);
-        eprintln!("import: {res:?}\nasked: {asked:?}");
-        assert!(!instance::scan_mods(&inst).iter().any(|m| m.info.modid == "carryonlib"), "nothing downloaded before asking");
-        assert!(asked.iter().any(|n| n.deps.iter().any(|(d, _)| d == "carryonlib")));
-        let only = asked.iter().map(|n| n.file.clone()).collect();
-        install_dependencies(&bus, 3, inst.clone(), false, Some(only));
-        eprintln!("proceed: {:?}", wait(&rx, &mut inst));
-        let mods = instance::scan_mods(&inst);
-        for m in &mods {
-            eprintln!("  {} {} dep={:?}", m.file, m.info.version, inst.manifest.get(&m.file).map(|e| e.dependency));
-        }
-        let lib = mods.iter().find(|m| m.info.modid == "carryonlib").expect("carryonlib installed");
-        assert!(util::meets_min(&lib.info.version, "1.0.0-rc.1"));
-        assert!(inst.manifest.get(&lib.file).unwrap().dependency);
-        let testmod = mods.iter().find(|m| m.info.modid == "testmod").expect("dll mod read");
-        assert_eq!(testmod.info.version, "1.4.2");
-        let problems = instance::dependency_problems(&mods);
-        eprintln!("problems: {problems:?}");
-        assert_eq!(problems.len(), 1);
-        assert_eq!(problems[0].modid, "optionalthing");
-
-        // 2. Library cleanup: CarryOnLib is still needed by TestMod, then not.
-        let carryon = mods.iter().find(|m| m.info.modid == "carryon").unwrap();
-        assert!(instance::unused_libraries(&inst, &mods, &carryon.file).is_empty());
-        let without: Vec<LocalMod> = mods.iter().filter(|m| m.file != testmod.file).cloned().collect();
-        assert_eq!(instance::unused_libraries(&inst, &without, &carryon.file), vec![lib.file.clone()]);
-
-        // 3. A stricter requirement upgrades the library (or explains why it can't).
-        std::fs::write(
-            inst.mods_dir().join("Strict.cs"),
-            "[assembly: ModInfo(\"Strict\", \"strict\", Version = \"1.0.0\")]\n[assembly: ModDependency(\"carryonlib\", \"1.0.0\")]",
-        )
-        .unwrap();
-        let mods = instance::scan_mods(&inst);
-        let problems = instance::dependency_problems(&mods);
-        eprintln!("problems: {problems:?}");
-        install_dependencies(&bus, 2, inst.clone(), false, None);
-        eprintln!("fix: {:?}", wait(&rx, &mut inst));
-        for m in instance::scan_mods(&inst) {
-            eprintln!("  {} {}", m.file, m.info.version);
-        }
-        let _ = instance::delete(&inst);
-    }
-}
+#[cfg(all(test, local_tests))]
+#[path = "tests/jobs.rs"]
+mod tests;

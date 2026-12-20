@@ -142,6 +142,36 @@ pub fn detect_default_install() -> Option<Install> {
     Some(Install { version, path: dir, managed: false })
 }
 
+/// regular vs installs (default folder, uninstall list, program files).
+/// launcher-managed versions are left out.
+pub fn detect_installs() -> Vec<Install> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    dirs.extend(paths::default_vs_install());
+    #[cfg(windows)]
+    dirs.extend(win::registered_install_dirs());
+    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(pf) = std::env::var_os(var) {
+            dirs.push(PathBuf::from(&pf).join("Vintagestory"));
+            dirs.push(PathBuf::from(pf).join("Vintage Story"));
+        }
+    }
+    let managed = paths::versions_dir();
+    let mut out: Vec<Install> = Vec::new();
+    for dir in dirs {
+        if dir.starts_with(&managed) || !exe_in(&dir).exists() {
+            continue;
+        }
+        let key = |p: &Path| p.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+        if out.iter().any(|i| key(&i.path) == key(&dir)) {
+            continue;
+        }
+        let version = detect_version(&dir).unwrap_or_else(|| "unknown".into());
+        out.push(Install { version, path: dir, managed: false });
+    }
+    out.sort_by(|a, b| util::cmp_versions(&b.version, &a.version));
+    out
+}
+
 /// Checks whether the .NET runtime the game needs is installed.
 /// Returns `Some(message)` when something is missing.
 pub fn check_runtime(install_dir: &Path) -> Option<String> {
@@ -369,6 +399,34 @@ pub mod win {
             .ok()
             .and_then(|k| k.get_value::<String, _>("DisplayName").ok())
             .is_some_and(|d| d.to_lowercase().contains("vintage story") || d.to_lowercase().contains("vintagestory"))
+    }
+
+    /// vs install folders from the windows uninstall list
+    pub fn registered_install_dirs() -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let roots = [
+            (HKEY_CURRENT_USER, UNINSTALL),
+            (HKEY_LOCAL_MACHINE, UNINSTALL),
+            (HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+        ];
+        for (hive, path) in roots {
+            let Ok(list) = RegKey::predef(hive).open_subkey(path) else { continue };
+            for name in list.enum_keys().flatten() {
+                let Ok(k) = list.open_subkey(&name) else { continue };
+                let display: String = k.get_value("DisplayName").unwrap_or_default();
+                let d = display.to_lowercase();
+                if !(d.contains("vintage story") || d.contains("vintagestory")) {
+                    continue;
+                }
+                if let Ok(loc) = k.get_value::<String, _>("InstallLocation") {
+                    let loc = loc.trim().trim_matches('"');
+                    if !loc.is_empty() {
+                        out.push(PathBuf::from(loc));
+                    }
+                }
+            }
+        }
+        out
     }
 
     fn vs_class_keys(hkcu: &RegKey) -> Vec<String> {

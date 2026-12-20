@@ -6,7 +6,7 @@ use crate::app::{Action, App, Dialog, TaskKind, ToastKind};
 use crate::game::{self, Channel};
 use crate::theme::{self, *};
 use crate::widgets::*;
-use crate::{launch, paths, util};
+use crate::{instance, launch, paths, util};
 use egui::{Align, Align2, Layout, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 impl App {
@@ -220,19 +220,27 @@ impl App {
                         save = true;
                     }
                 });
+                if cfg!(windows) {
+                    row(ui, "Start menu shortcut", "So Windows search finds Saga Launcher. Updated automatically when you move the exe.", |ui| {
+                        if toggle(ui, &mut self.cfg.start_menu_shortcut).changed() {
+                            self.cfg.save();
+                            self.sync_shortcut();
+                        }
+                    });
+                }
             });
             ui.add_space(12.0);
 
             setting_card(ui, "Launching", |ui| {
-                row(ui, "Fast launch instance behaviour", "How the play control on instances in the sidebar starts the game.", |ui| {
-                    use crate::config::LaunchStyle::*;
-                    let styles = [SingleClick, SmallSlide, LongSlide];
-                    let cur = styles.iter().position(|s| *s == self.cfg.launch_style).unwrap_or(2);
-                    if let Some(i) = segmented(ui, &["Single click", "Small slide", "Long slide"], cur) {
-                        self.cfg.launch_style = styles[i];
-                        save = true;
-                    }
-                });
+                groove_h(ui.painter(), ui.available_rect_before_wrap().x_range(), ui.cursor().top());
+                ui.add_space(dense(10.0, 6.0));
+                ui.label(egui::RichText::new("Fast launch instance behaviour").font(semibold(15.0)).color(TEXT));
+                ui.label(egui::RichText::new("How instances in the sidebar start the game.").font(regular(13.0)).color(TEXT_DIM));
+                ui.add_space(8.0);
+                if crate::views::setup::launch_style_picker(ui, &mut self.cfg.launch_style, false) {
+                    save = true;
+                }
+                ui.add_space(dense(10.0, 6.0));
                 row(ui, "Minimize while playing", "Minimize the launcher when the game starts.", |ui| {
                     if toggle(ui, &mut self.cfg.close_on_launch).changed() {
                         save = true;
@@ -304,6 +312,15 @@ impl App {
                         let _ = std::fs::remove_dir_all(paths::thumbs_dir());
                         let _ = std::fs::create_dir_all(paths::thumbs_dir());
                         self.actions.push(Action::Toast(ToastKind::Info, "Image cache cleared".into(), String::new()));
+                    }
+                });
+            });
+            ui.add_space(12.0);
+
+            setting_card(ui, "Setup", |ui| {
+                row(ui, "First-start setup", "Go through the welcome questions again, for example to import your regular Vintage Story install.", |ui| {
+                    if Btn::new("Run again").icon(icon::REFRESH).show(ui).clicked() {
+                        self.setup = Some(crate::views::setup::Setup::new(self));
                     }
                 });
             });
@@ -398,6 +415,65 @@ impl App {
                         let ok = !version.is_empty();
                         if Btn::primary("Create").icon(icon::ADD).height(38.0).enabled(ok).show(ui).clicked() || (enter && ok) {
                             self.actions.push(Action::CreateInstance { name: name.clone(), version: version.clone(), color: *color });
+                            close = true;
+                        }
+                        if Btn::ghost("Cancel").height(38.0).show(ui).clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                Dialog::ImportRegular { name, version, worlds } => {
+                    let Some(r) = self.regular.clone() else {
+                        close = true;
+                        return;
+                    };
+                    ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
+                        ui.painter().rect_filled(rect, 0, theme::alpha(theme::accent(), 0.14));
+                        ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon::IMPORT, icons(18.0), theme::accent());
+                        ui.add_space(4.0);
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new("Import Vintage Story").font(bold(18.0)).color(TEXT));
+                            ui.label(faint(r.dir.display().to_string()));
+                        });
+                    });
+                    ui.add_space(8.0);
+                    ui.add(egui::Label::new(dim(format!(
+                        "Makes a new instance with your {} mod{}, mod settings and game settings. Your regular install stays as it is.",
+                        r.mods,
+                        if r.mods == 1 { "" } else { "s" }
+                    ))).wrap());
+                    ui.add_space(12.0);
+                    ui.label(strong("Name", 13.5));
+                    ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY).margin(vec2(10.0, 8.0)).font(regular(14.5)));
+                    ui.add_space(8.0);
+                    ui.label(strong("Game version", 13.5));
+                    let mut list: Vec<(String, bool)> = self.found_installs.iter().map(|i| (i.version.clone(), true)).collect();
+                    for c in &choices {
+                        if !list.iter().any(|(v, _)| *v == c.0) {
+                            list.push(c.clone());
+                        }
+                    }
+                    version_combo(ui, "import-version", version, &list);
+                    if r.worlds > 0 {
+                        ui.add_space(8.0);
+                        ui.label(strong(format!("Worlds ({}, {})", r.worlds, util::fmt_bytes(r.worlds_bytes)), 13.5));
+                        let modes = [instance::WorldsMode::Copy, instance::WorldsMode::Move, instance::WorldsMode::Skip];
+                        let cur = modes.iter().position(|m| m == worlds).unwrap_or(0);
+                        if let Some(i) = segmented(ui, &["Copy", "Move", "Skip"], cur) {
+                            *worlds = modes[i];
+                        }
+                        ui.label(faint(match worlds {
+                            instance::WorldsMode::Copy => "Your regular install keeps its worlds too.",
+                            instance::WorldsMode::Move => "Faster, but your regular install won't have these worlds anymore.",
+                            instance::WorldsMode::Skip => "The instance starts without worlds.",
+                        }));
+                    }
+                    ui.add_space(16.0);
+                    dialog_buttons(ui, |ui| {
+                        let ok = !version.is_empty();
+                        if Btn::primary("Import").icon(icon::IMPORT).height(38.0).enabled(ok).show(ui).clicked() {
+                            self.actions.push(Action::ImportRegular { name: name.clone(), version: version.clone(), worlds: *worlds });
                             close = true;
                         }
                         if Btn::ghost("Cancel").height(38.0).show(ui).clicked() {
@@ -604,18 +680,9 @@ fn strip_version(name: &str) -> &str {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn strips_trailing_version() {
-        use super::strip_version;
-        assert_eq!(strip_version("A Culinary Artillery 2.0.0-dev.33"), "A Culinary Artillery");
-        assert_eq!(strip_version("Expanded Foods: Core v2.0.0"), "Expanded Foods: Core");
-        assert_eq!(strip_version("Carry On"), "Carry On");
-        assert_eq!(strip_version("Rivers"), "Rivers");
-        assert_eq!(strip_version("1.21"), "1.21");
-    }
-}
+#[cfg(all(test, local_tests))]
+#[path = "../tests/versions.rs"]
+mod tests;
 
 fn confirm(ui: &mut Ui, title: &str, body: &str, action: &str, close: &mut bool) -> bool {
     let mut yes = false;

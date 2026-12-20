@@ -22,11 +22,54 @@ pub fn root() -> &'static PathBuf {
         let p = std::env::var_os("SAGA_HOME")
             .or_else(|| std::env::var_os("HEARTH_HOME"))
             .map(PathBuf::from)
-            .or_else(|| dirs::data_dir().map(default_root))
+            .or_else(|| {
+                let default = dirs::data_dir().map(default_root)?;
+                // folder picked in the setup, if usable
+                match custom_root_in(&default) {
+                    Some(c) if std::fs::create_dir_all(&c).is_ok() => Some(c),
+                    _ => Some(default),
+                }
+            })
             .unwrap_or_else(|| PathBuf::from("saga-data"));
         let _ = std::fs::create_dir_all(&p);
         p
     })
+}
+
+/// saga_home is set, data folder can't change
+pub fn root_from_env() -> bool {
+    std::env::var_os("SAGA_HOME").is_some() || std::env::var_os("HEARTH_HOME").is_some()
+}
+
+/// default data folder, also holds the pointer to a custom one
+pub fn default_root_dir() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("Saga Launcher"))
+}
+
+fn pointer_file(default: &std::path::Path) -> PathBuf {
+    default.join("location.txt")
+}
+
+fn custom_root_in(default: &std::path::Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(pointer_file(default)).ok()?;
+    let line = text.lines().next()?.trim();
+    (!line.is_empty()).then(|| PathBuf::from(line))
+}
+
+/// use this data folder from the next start (none = default)
+pub fn set_custom_root(dir: Option<&std::path::Path>) -> Result<(), String> {
+    let default = default_root_dir().ok_or("No AppData folder")?;
+    std::fs::create_dir_all(&default).map_err(|e| e.to_string())?;
+    match dir {
+        Some(d) => {
+            std::fs::create_dir_all(d).map_err(|e| format!("Can't use {}: {e}", d.display()))?;
+            std::fs::write(pointer_file(&default), d.display().to_string()).map_err(|e| e.to_string())
+        }
+        None => {
+            let _ = std::fs::remove_file(pointer_file(&default));
+            Ok(())
+        }
+    }
 }
 
 /// `%APPDATA%\Saga Launcher`. Data from before the rename (`%APPDATA%\Hearth`) is moved
@@ -78,19 +121,6 @@ pub fn ensure_dirs() {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn moves_old_data_folder() {
-        let base = std::env::temp_dir().join(format!("saga-root-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(base.join("Hearth/instances/abc")).unwrap();
-        let root = super::default_root(base.clone());
-        assert_eq!(root, base.join("Saga Launcher"));
-        assert!(root.join("instances/abc").exists());
-        assert!(!base.join("Hearth").exists());
-        // Fresh installs just get the new folder.
-        assert_eq!(super::default_root(base.clone()), base.join("Saga Launcher"));
-        let _ = std::fs::remove_dir_all(&base);
-    }
-}
+#[cfg(all(test, local_tests))]
+#[path = "tests/paths.rs"]
+mod tests;

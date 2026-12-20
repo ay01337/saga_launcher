@@ -24,18 +24,69 @@ pub fn agent() -> &'static Agent {
     })
 }
 
-/// Starts a GET request, writing the outcome to debug.log.
+/// get request with our own redirect handling.
+/// moddb redirects can have spaces in the address, ureq rejects those, so we fix them first.
 fn get(url: &str) -> Result<ureq::http::Response<ureq::Body>, String> {
-    match agent().get(url).call() {
-        Ok(r) => {
-            crate::log::debug(format!("GET {url} -> {}", r.status()));
-            Ok(r)
+    const MAX_REDIRECTS: usize = 10;
+    let mut current = encode_url(url);
+    for _ in 0..=MAX_REDIRECTS {
+        let resp = agent()
+            .get(&current)
+            .config()
+            .max_redirects(0)
+            .max_redirects_will_error(false)
+            .build()
+            .call();
+        let r = match resp {
+            Ok(r) => r,
+            Err(e) => {
+                crate::log::debug(format!("GET {current} failed: {e}"));
+                return Err(format!("Request failed: {e}"));
+            }
+        };
+        crate::log::debug(format!("GET {current} -> {}", r.status()));
+        if !r.status().is_redirection() {
+            return Ok(r);
         }
-        Err(e) => {
-            crate::log::debug(format!("GET {url} failed: {e}"));
-            Err(format!("Request failed: {e}"))
+        let Some(location) = r.headers().get("location") else {
+            return Err(format!("Request failed: redirect without a target from {current}"));
+        };
+        current = join_url(&current, &encode_url(&String::from_utf8_lossy(location.as_bytes())));
+    }
+    Err(format!("Request failed: too many redirects for {url}"))
+}
+
+/// encodes characters that aren't allowed in a url (like spaces)
+fn encode_url(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for b in url.trim().bytes() {
+        let ok = b.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&b);
+        if ok {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
         }
     }
+    out
+}
+
+/// joins a redirect target with the url it came from
+fn join_url(base: &str, target: &str) -> String {
+    if target.contains("://") {
+        return target.to_string();
+    }
+    let scheme_end = base.find("://").map(|i| i + 3).unwrap_or(0);
+    let host_end = base[scheme_end..].find('/').map(|i| scheme_end + i).unwrap_or(base.len());
+    if let Some(rest) = target.strip_prefix("//") {
+        return format!("{}{rest}", &base[..scheme_end]);
+    }
+    if target.starts_with('/') {
+        return format!("{}{target}", &base[..host_end]);
+    }
+    let path = base.split(['?', '#']).next().unwrap_or(base);
+    let dir_end = path.rfind('/').filter(|&i| i >= host_end).map(|i| i + 1).unwrap_or(path.len());
+    let dir = if dir_end == path.len() && dir_end == host_end { format!("{path}/") } else { path[..dir_end].to_string() };
+    format!("{dir}{target}")
 }
 
 pub fn get_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
@@ -145,3 +196,7 @@ pub fn urlencode(s: &str) -> String {
     }
     out
 }
+
+#[cfg(all(test, local_tests))]
+#[path = "tests/net.rs"]
+mod tests;

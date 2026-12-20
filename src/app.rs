@@ -10,7 +10,7 @@ use crate::jobs::{self, Bus, Event, UpdateInfo};
 use crate::moddb::{Catalog, GameVersionTag, ModDetail, Query};
 use crate::theme::{self, *};
 use crate::thumbs::Thumbs;
-use crate::{launch, util, widgets::*};
+use crate::{launch, paths, util, widgets::*};
 use crossbeam_channel::Receiver;
 use egui::{Align, Align2, Sense, Ui, pos2, vec2};
 use std::collections::{HashMap, HashSet};
@@ -44,6 +44,7 @@ pub enum TaskKind {
     CheckUpdates { instance: String },
     Import { instance: String },
     InstallDeps { instance: String },
+    ImportRegular,
 }
 
 pub struct Task {
@@ -90,6 +91,8 @@ pub enum Dialog {
     EditInstallVersion { path: PathBuf, version: String },
     /// Newly installed mods need libraries: download them? `never` is the opt-out tick.
     ConfirmDependencies { instance: String, needs: Vec<jobs::NeededDeps>, never: bool },
+    /// import the regular install
+    ImportRegular { name: String, version: String, worlds: instance::WorldsMode },
 }
 
 pub enum Action {
@@ -101,6 +104,8 @@ pub enum Action {
     /// if nothing else is waiting for it).
     CancelLaunch(String),
     CreateInstance { name: String, version: String, color: usize },
+    /// import the regular install as a new instance
+    ImportRegular { name: String, version: String, worlds: instance::WorldsMode },
     DeleteInstance(String),
     DuplicateInstance(String),
     SaveInstance(String),
@@ -169,6 +174,14 @@ pub struct App {
     pub account: Option<String>,
     /// A newer launcher release, shown as a button in the title bar.
     pub launcher_update: Option<jobs::LauncherRelease>,
+    /// regular vs data folder, if found
+    pub regular: Option<instance::RegularData>,
+    /// regular game installs found on this pc
+    pub found_installs: Vec<Install>,
+    /// regular install search is done
+    pub regular_checked: bool,
+    /// first-start setup while shown
+    pub setup: Option<crate::views::setup::Setup>,
 
     pub view: View,
     pub history: Vec<View>,
@@ -250,6 +263,10 @@ impl App {
             toasts: vec![],
             account: launch::account_name(),
             launcher_update: None,
+            regular: None,
+            found_installs: vec![],
+            regular_checked: false,
+            setup: None,
             view: View::Home,
             history: vec![],
             view_changed: 0.0,
@@ -280,6 +297,12 @@ impl App {
             jobs::check_launcher_update(&app.bus);
         }
         jobs::load_version_tags(&app.bus);
+        jobs::find_regular(&app.bus);
+        if !app.cfg.setup_done {
+            app.setup = Some(crate::views::setup::Setup::new(&app));
+        } else {
+            app.sync_shortcut();
+        }
         for inst in app.instances.clone() {
             app.rescan(&inst.id);
         }
@@ -424,6 +447,46 @@ impl App {
         self.toasts.push(Toast { kind, title, body, born: -1.0, ttl, link: None, seq: 0 });
     }
 
+    pub fn open_import_dialog(&mut self) {
+        let version = self.found_installs.first().map(|i| i.version.clone()).unwrap_or_default();
+        let taken = |n: &str| self.instances.iter().any(|i| i.name == n);
+        let mut name = "Vintage Story".to_string();
+        let mut n = 2;
+        while taken(&name) {
+            name = format!("Vintage Story {n}");
+            n += 1;
+        }
+        self.dialog = Some(Dialog::ImportRegular { name, version, worlds: instance::WorldsMode::Copy });
+    }
+
+    /// keeps the start menu shortcut in sync with the setting and this exe
+    pub fn sync_shortcut(&mut self) {
+        if !cfg!(windows) || cfg!(test) || paths::root_from_env() {
+            return;
+        }
+        if !self.cfg.start_menu_shortcut {
+            if !self.cfg.shortcut_target.is_empty() {
+                crate::shortcut::remove();
+                self.cfg.shortcut_target.clear();
+                self.cfg.save();
+            }
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else { return };
+        let exe_s = exe.display().to_string();
+        let exists = crate::shortcut::start_menu_path().is_some_and(|p| p.exists());
+        if exists && self.cfg.shortcut_target == exe_s {
+            return;
+        }
+        // runs in the background. if it fails it's retried next start
+        self.cfg.shortcut_target = exe_s.clone();
+        self.cfg.save();
+        std::thread::spawn(move || match crate::shortcut::create(&exe) {
+            Ok(()) => crate::log::info(format!("Start menu shortcut points to {exe_s}")),
+            Err(e) => crate::log::info(format!("Couldn't create the Start menu shortcut: {e}")),
+        });
+    }
+
     pub fn navigate(&mut self, v: View) {
         if self.view != v {
             let prev = std::mem::replace(&mut self.view, v);
@@ -532,6 +595,33 @@ impl App {
                         }
                     }
                 }
+            }
+            Event::RegularFound { data, installs } => {
+                self.regular = data;
+                self.found_installs = installs;
+                self.regular_checked = true;
+                if let Some(s) = &mut self.setup {
+                    s.found(self.regular.as_ref(), &self.found_installs);
+                }
+            }
+            Event::InstanceImported(inst) => {
+                let id = inst.id.clone();
+                self.instances.insert(0, inst);
+                // take over the regular login if there's none yet
+                if self.account.is_none() {
+                    if let Ok(name) = launch::import_default_login() {
+                        crate::log::info(format!("Took over the login of the regular install ({name})"));
+                    }
+                    self.account = launch::account_name();
+                }
+                if self.cfg.browse_target.as_ref().is_none_or(|t| self.instance(t).is_none()) {
+                    self.cfg.browse_target = Some(id.clone());
+                    self.cfg.save();
+                }
+                // worlds may have moved, look again
+                jobs::find_regular(&self.bus);
+                self.rescan(&id);
+                self.navigate(View::Instance(id));
             }
             Event::DepsNeeded { instance, mut needs } => {
                 // Several installs finishing together (e.g. "Update all") share one prompt.
@@ -723,6 +813,21 @@ impl App {
                         Err(e) => self.toast(ToastKind::Error, "Couldn't delete instance", e),
                     }
                 }
+            }
+            Action::ImportRegular { name, version, worlds } => {
+                let Some(data) = self.regular.as_ref().map(|r| r.dir.clone()) else { return };
+                // reuse the regular game install instead of downloading
+                if self.install_for(&version).is_none() {
+                    if let Some(found) = self.found_installs.iter().find(|i| i.version == version).cloned() {
+                        self.cfg.external_installs.push(found);
+                        self.cfg.save();
+                        self.refresh_installs();
+                    }
+                }
+                let name = if name.trim().is_empty() { "Vintage Story".to_string() } else { name.trim().to_string() };
+                let color = self.instances.len() % theme::AVATARS.len();
+                let task = self.new_task(TaskKind::ImportRegular, "Import Vintage Story".into(), None);
+                jobs::import_regular(&self.bus, task, data, name, version, color, worlds);
             }
             Action::DuplicateInstance(id) => {
                 if let Some(inst) = self.instance(&id).cloned() {
@@ -1231,6 +1336,7 @@ impl eframe::App for App {
             .show(ui, |ui| self.content(ui));
 
         self.ui_dialogs(&ctx);
+        self.ui_setup(&ctx);
         self.ui_toasts(&ctx);
         self.ui_drop_overlay(&ctx);
         self.process_actions(&ctx);

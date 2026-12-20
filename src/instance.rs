@@ -178,6 +178,179 @@ pub fn duplicate(src: &Instance) -> Result<Instance, String> {
     Ok(dup)
 }
 
+/// what happens to the worlds on import
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorldsMode {
+    Copy,
+    /// taken out of the regular install
+    Move,
+    Skip,
+}
+
+/// a regular vs data folder that can be imported
+#[derive(Clone, Debug)]
+pub struct RegularData {
+    pub dir: PathBuf,
+    pub mods: usize,
+    pub worlds: usize,
+    pub worlds_bytes: u64,
+}
+
+/// world folders
+const WORLD_DIRS: [&str; 3] = ["saves", "backups", "maps"];
+/// never imported
+const SKIP_DIRS: [&str; 3] = ["logs", "cache", "crashreports"];
+
+/// finds the regular vs data folder
+pub fn find_regular_data() -> Option<RegularData> {
+    find_regular_data_in(&paths::default_vs_data()?)
+}
+
+pub fn find_regular_data_in(dir: &Path) -> Option<RegularData> {
+    let has = |n: &str| dir.join(n).exists();
+    if !(has("clientsettings.json") || has("Mods") || has("Saves")) {
+        return None;
+    }
+    let mods = std::fs::read_dir(dir.join("Mods"))
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| {
+                    let n = e.file_name().to_string_lossy().to_lowercase();
+                    n.ends_with(".zip") || n.ends_with(".dll") || n.ends_with(".cs")
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    let worlds = std::fs::read_dir(dir.join("Saves"))
+        .map(|rd| rd.flatten().filter(|e| e.file_name().to_string_lossy().to_lowercase().ends_with(".vcdbs")).count())
+        .unwrap_or(0);
+    let worlds_bytes = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| WORLD_DIRS.contains(&e.file_name().to_string_lossy().to_lowercase().as_str()))
+                .map(|e| util::dir_size(&e.path()))
+                .sum()
+        })
+        .unwrap_or(0);
+    Some(RegularData { dir: dir.to_path_buf(), mods, worlds, worlds_bytes })
+}
+
+/// copies a file or folder and reports progress
+fn copy_tree(src: &Path, dst: &Path, done: &mut u64, report: &mut dyn FnMut(u64, &Path)) -> std::io::Result<()> {
+    if src.is_file() {
+        std::fs::copy(src, dst)?;
+        *done += std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0);
+        report(*done, src);
+        return Ok(());
+    }
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        copy_tree(&entry.path(), &dst.join(entry.file_name()), done, report)?;
+    }
+    Ok(())
+}
+
+fn size_of(p: &Path) -> u64 {
+    if p.is_file() { std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) } else { util::dir_size(p) }
+}
+
+/// makes a new instance from a regular vs data folder.
+/// the regular install only changes when worlds are moved.
+pub fn import_regular(
+    src: &Path,
+    name: &str,
+    game_version: &str,
+    color: usize,
+    worlds: WorldsMode,
+    progress: &mut dyn FnMut(String, Option<f32>),
+) -> Result<Instance, String> {
+    let inst = create(name, game_version, color)?;
+    if let Err(e) = import_into(&inst.data_dir(), src, worlds, progress) {
+        // never delete a folder that might still hold moved worlds
+        let has_worlds = std::fs::read_dir(inst.data_dir())
+            .map(|rd| rd.flatten().any(|e| WORLD_DIRS.contains(&e.file_name().to_string_lossy().to_lowercase().as_str())))
+            .unwrap_or(false);
+        if worlds != WorldsMode::Move || !has_worlds {
+            let _ = std::fs::remove_dir_all(inst.dir());
+        }
+        return Err(e);
+    }
+    Ok(inst)
+}
+
+fn import_into(data: &Path, src: &Path, worlds: WorldsMode, progress: &mut dyn FnMut(String, Option<f32>)) -> Result<(), String> {
+    std::fs::create_dir_all(data).map_err(|e| e.to_string())?;
+    let mut copy_items = Vec::new();
+    let mut world_items = Vec::new();
+    for e in std::fs::read_dir(src).map_err(|e| format!("Can't read {}: {e}", src.display()))?.flatten() {
+        let lower = e.file_name().to_string_lossy().to_lowercase();
+        if SKIP_DIRS.contains(&lower.as_str()) {
+            continue;
+        }
+        if WORLD_DIRS.contains(&lower.as_str()) {
+            world_items.push(e.path());
+        } else {
+            copy_items.push(e.path());
+        }
+    }
+    if worlds == WorldsMode::Skip {
+        world_items.clear();
+    }
+    let total: u64 = copy_items.iter().chain(&world_items).map(|p| size_of(p)).sum::<u64>().max(1);
+    let mut done = 0u64;
+    let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    let mut report = |done: u64, file: &Path| {
+        if last.elapsed() >= std::time::Duration::from_millis(100) {
+            last = std::time::Instant::now();
+            let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            progress(format!("Copying {name}"), Some((done as f64 / total as f64).min(1.0) as f32));
+        }
+    };
+    let target = |p: &Path| data.join(p.file_name().unwrap_or_default());
+
+    // everything but worlds is always copied
+    for p in &copy_items {
+        copy_tree(p, &target(p), &mut done, &mut report).map_err(|e| format!("Copying {} failed: {e}", p.display()))?;
+    }
+    if worlds == WorldsMode::Copy {
+        for p in &world_items {
+            copy_tree(p, &target(p), &mut done, &mut report).map_err(|e| format!("Copying {} failed: {e}", p.display()))?;
+        }
+    }
+    if worlds == WorldsMode::Move {
+        // moved last. same drive = rename, else copy then delete.
+        // if something fails, moved worlds go back.
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut copied: Vec<PathBuf> = Vec::new();
+        let mut failure = None;
+        for p in &world_items {
+            let to = target(p);
+            if std::fs::rename(p, &to).is_ok() {
+                done += size_of(&to);
+                moved.push((p.clone(), to));
+                continue;
+            }
+            if let Err(e) = copy_tree(p, &to, &mut done, &mut report) {
+                failure = Some(format!("Moving {} failed: {e}", p.display()));
+                break;
+            }
+            copied.push(p.clone());
+        }
+        if let Some(e) = failure {
+            for (from, to) in moved.iter().rev() {
+                let _ = std::fs::rename(to, from);
+            }
+            return Err(e);
+        }
+        for p in &copied {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+    progress("Finishing".into(), Some(1.0));
+    Ok(())
+}
+
 /// Makes `src` (PNG, JPEG, GIF, WebP or BMP) the instance's badge picture: center-cropped to
 /// a square and stored in the instance folder as a 256 px PNG.
 pub fn set_icon(inst: &mut Instance, src: &Path) -> Result<(), String> {
@@ -704,102 +877,6 @@ pub fn log_files(inst: &Instance) -> Vec<String> {
     v.into_iter().map(|(n, _)| n).collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn lm(file: &str, modid: &str, version: &str, enabled: bool, deps: &[(&str, &str)]) -> LocalMod {
-        LocalMod {
-            file: file.into(),
-            path: PathBuf::from(file),
-            enabled,
-            is_dir: false,
-            size: 0,
-            info: ModInfo {
-                modid: modid.into(),
-                name: modid.into(),
-                version: version.into(),
-                dependencies: deps.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
-                ..Default::default()
-            },
-            has_icon: false,
-            has_info: true,
-            created: 0,
-            modified: 0,
-        }
-    }
-
-    #[test]
-    fn required_by_lists_every_dependent() {
-        let mods = vec![
-            lm("a.zip", "a", "1.0.0", true, &[("game", "1.22.0"), ("lib", "")]),
-            lm("b.zip", "b", "1.0.0", true, &[("LIB", "1.0.0"), ("other", "")]),
-            lm("lib.zip", "lib", "1.0.0", true, &[]),
-        ];
-        let r = required_by(&mods);
-        assert_eq!(r.get("lib").unwrap(), &vec!["a".to_string(), "b".to_string()]);
-        assert_eq!(r.get("other").unwrap(), &vec!["b".to_string()]);
-        assert!(!r.contains_key("game"));
-    }
-
-    #[test]
-    fn dependency_problems_kinds() {
-        let mods = vec![
-            lm("a.zip", "a", "1.0.0", true, &[("game", "1.22.0"), ("lib", "2.0.0"), ("gone", ""), ("off", "")]),
-            lm("b.zip", "b", "1.0.0", true, &[("lib", "2.1.0-rc.1")]),
-            lm("lib.zip", "lib", "1.9.0", true, &[]),
-            lm("off.zip", "off", "1.0.0", false, &[]),
-            lm("c.zip", "c", "1.0.0", false, &[("nothere", "")]), // disabled mods don't count
-        ];
-        let p = dependency_problems(&mods);
-        assert_eq!(p.len(), 3);
-        let lib = p.iter().find(|x| x.modid == "lib").unwrap();
-        assert_eq!(lib.min, "2.1.0-rc.1"); // strictest wins
-        assert_eq!(lib.needed_by_file, "b.zip");
-        assert_eq!(lib.issue, DepIssue::Outdated { have: "1.9.0".into() });
-        assert_eq!(p.iter().find(|x| x.modid == "gone").unwrap().issue, DepIssue::Missing);
-        assert_eq!(p.iter().find(|x| x.modid == "off").unwrap().issue, DepIssue::Disabled("off.zip".into()));
-    }
-
-    #[test]
-    fn unused_libraries_transitive() {
-        let mods = vec![
-            lm("a.zip", "a", "1", true, &[("lib", ""), ("shared", "")]),
-            lm("b.zip", "b", "1", true, &[("shared", "")]),
-            lm("lib.zip", "lib", "1", true, &[("sublib", "")]),
-            lm("sublib.zip", "sublib", "1", true, &[]),
-            lm("shared.zip", "shared", "1", true, &[]),
-            lm("mine.zip", "mine", "1", true, &[]),
-        ];
-        let mut inst = Instance {
-            id: "x".into(),
-            name: "x".into(),
-            game_version: "1.22.7".into(),
-            color: 0,
-            created: 0,
-            last_played: 0,
-            playtime_secs: 0,
-            extra_args: String::new(),
-            share_login: true,
-            icon: String::new(),
-            last_screenshot: String::new(),
-            manifest: Default::default(),
-        };
-        for f in ["lib.zip", "sublib.zip", "shared.zip"] {
-            inst.manifest.insert(f.into(), ManifestEntry { dependency: true, ..Default::default() });
-        }
-        let mut u = unused_libraries(&inst, &mods, "a.zip");
-        u.sort();
-        assert_eq!(u, vec!["lib.zip", "sublib.zip"]); // shared is still used by b
-        assert!(unused_libraries(&inst, &mods, "mine.zip").is_empty());
-    }
-
-    #[test]
-    fn modinfo_lenient() {
-        let text = "\u{feff}{ type: \"code\", ModID: 'carryon', name: \"Carry On\", version: \"1.2.3\",\n // comment\n authors: [\"A\"], dependencies: { game: \"1.22.0\", carryonlib: \"\" }, }";
-        let i = parse_modinfo(text).unwrap();
-        assert_eq!(i.modid, "carryon");
-        assert_eq!(i.name, "Carry On");
-        assert_eq!(i.dependencies.len(), 2);
-    }
-}
+#[cfg(all(test, local_tests))]
+#[path = "tests/instance.rs"]
+mod tests;

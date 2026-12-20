@@ -428,35 +428,6 @@ pub fn dir_size(p: &std::path::Path) -> u64 {
     total
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn versions() {
-        assert_eq!(cmp_versions("1.22.7", "1.22.10"), Ordering::Less);
-        assert_eq!(cmp_versions("2.0.0-rc.1", "2.0.0"), Ordering::Less);
-        assert_eq!(cmp_versions("1.23.0-pre.2", "1.23.0-pre.10"), Ordering::Less);
-        assert_eq!(cmp_versions("v1.2", "1.2.0"), Ordering::Equal);
-        assert_eq!(minor_of("1.22.7"), "1.22");
-    }
-
-    #[test]
-    fn dates() {
-        assert_eq!(parse_api_date("1970-01-02 00:00:00"), 86_400);
-        assert_eq!(parse_api_date("2026-10-14 14:48:50"), 1_791_989_330);
-    }
-
-    #[test]
-    fn html() {
-        let b = html_to_blocks("<p>Hello &amp; <b>world</b></p><ul><li>One</li><li>Two</li></ul><h2>Title</h2>");
-        assert!(matches!(&b[0], TextBlock::Para(t) if t == "Hello & world"));
-        assert!(matches!(&b[1], TextBlock::Bullet(t) if t == "One"));
-        assert!(matches!(&b[3], TextBlock::Heading(t) if t == "Title"));
-    }
-
-    #[test]
-    fn args() {
-        assert_eq!(split_args(r#"-a "b c" d"#), vec!["-a", "b c", "d"]);
-    }
-}
+#[cfg(all(test, local_tests))]
+#[path = "tests/util.rs"]
+mod tests;

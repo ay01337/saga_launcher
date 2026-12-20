@@ -7,3 +7,15 @@ docs/moddb/
 docs/design-preview.svg
 docs/screenshots/*
 !docs/screenshots/home.png
+
+# release zips for the ModDB
+/dist
+
+# Design concepts (preview only, never pushed)
+design/concepts/
+
+# Personal roadmap (kept locally only)
+/ROADMAP.md
+
+# tests (kept locally only)
+src/tests/

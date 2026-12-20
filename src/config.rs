@@ -64,6 +64,12 @@ pub struct Config {
     pub mod_sort: ModSort,
     /// Look for a newer Saga Launcher release on GitHub at startup.
     pub check_updates: bool,
+    /// first-start setup done or skipped
+    pub setup_done: bool,
+    /// keep a start menu shortcut
+    pub start_menu_shortcut: bool,
+    /// exe the shortcut points to
+    pub shortcut_target: String,
 }
 
 impl Default for Config {
@@ -85,6 +91,9 @@ impl Default for Config {
             launch_style: LaunchStyle::LongSlide,
             mod_sort: ModSort::Name,
             check_updates: true,
+            setup_done: false,
+            start_menu_shortcut: true,
+            shortcut_target: String::new(),
         }
     }
 }

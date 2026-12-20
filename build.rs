@@ -2,6 +2,12 @@
 //! version details Explorer shows under Properties.
 
 fn main() {
+    // tests live in src/tests, which is local only. no folder, no tests.
+    println!("cargo:rustc-check-cfg=cfg(local_tests)");
+    println!("cargo:rerun-if-changed=src/tests");
+    if std::path::Path::new("src/tests").is_dir() {
+        println!("cargo:rustc-cfg=local_tests");
+    }
     println!("cargo:rerun-if-changed=assets/saga-icon.png");
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {

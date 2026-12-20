@@ -5,7 +5,8 @@
 mod app;
 mod config;
 mod dotnet;
-#[cfg(test)]
+#[cfg(all(test, local_tests))]
+#[path = "tests/ui_shots.rs"]
 mod ui_shots;
 mod game;
 mod instance;
@@ -15,6 +16,7 @@ mod log;
 mod moddb;
 mod net;
 mod paths;
+mod shortcut;
 mod theme;
 mod thumbs;
 mod util;
