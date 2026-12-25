@@ -468,7 +468,8 @@ pub fn search_box(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Res
         .text_color(TEXT)
         .font(font)
         .desired_width(text_rect.width());
-    let r = ui.put(text_rect, te);
+    // own child ui, so the layout keeps going from the box edge and not from the text edge
+    let r = ui.new_child(egui::UiBuilder::new().max_rect(text_rect)).add_sized(text_rect.size(), te);
     if bg.clicked() {
         r.request_focus();
     }

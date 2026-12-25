@@ -170,7 +170,6 @@ impl App {
         s.left(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             search_box(ui, &mut self.mod_filter, "Filter installed mods", w);
-            ui.add_space(8.0);
             let field = dropdown_field(ui, "mod-sort", &format!("Sort: {}", sort.label()), sort_w);
             dropdown_popup(&field, false, |ui| {
                 for o in crate::config::ModSort::ALL {
