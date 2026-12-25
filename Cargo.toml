@@ -1,6 +1,6 @@
 [package]
 name = "saga-launcher"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Saga Launcher - an instance-based mod launcher for Vintage Story"
 license = "GPL-3.0-or-later"

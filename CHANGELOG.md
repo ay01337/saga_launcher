@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 - 2026-12-25
+
+* fixed dropdown overlapping with searchbar.
+
 ## 0.2.0 - 2026-12-20
 
 * shortcut is now created on first startup so the application appears in windows search bar
